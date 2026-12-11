@@ -263,6 +263,46 @@ fn VectorStore::copy_row_fixed(
 }
 
 ///|
+/// Concatenate two compatible `VectorStore`s into a new contiguous store.
+fn VectorStore::concat(
+  self : VectorStore,
+  other : VectorStore,
+) -> VectorStore raise PounceError {
+  if self.metric != other.metric {
+    raise MetricMismatch(
+      "cannot concatenate VectorStores with different metrics",
+    )
+  }
+  if other.n == 0 {
+    return self
+  }
+  if self.n == 0 {
+    return other
+  }
+  if self.dim != other.dim {
+    raise InvalidDimension(
+      "cannot concatenate VectorStore dim \{other.dim} into dim \{self.dim}",
+    )
+  }
+  let total_n64 = self.n.to_int64() + other.n.to_int64()
+  if total_n64 > 0x7FFFFFFFL {
+    raise InvalidLength("combined VectorStore length overflows Int32")
+  }
+  let total_n = total_n64.to_int()
+  let total_floats = checked_mul_i32(total_n, self.dim, "VectorStore::concat")
+  let data = FixedArray::make(total_floats, Float::from_double(0.0))
+  let n1 = self.n * self.dim
+  for i in 0..<n1 {
+    data[i] = self.data[i]
+  }
+  let n2 = other.n * other.dim
+  for i in 0..<n2 {
+    data[n1 + i] = other.data[i]
+  }
+  { n: total_n, dim: self.dim, metric: self.metric, data, }
+}
+
+///|
 /// Exact brute-force top-K search for ground-truth computation and testing.
 pub fn VectorStore::exact_top_k(
   self : VectorStore,
@@ -285,4 +325,66 @@ pub fn VectorStore::exact_top_k(
     }
   }
   heap.into_sorted_asc()
+}
+
+///|
+/// Exact brute-force Top-K search for a batch of queries in `VectorStore` form.
+/// Uses multithreaded POSIX pthreads + NEON/AVX2 SIMD on native targets (`threads <= 0` auto-detects cores).
+pub fn VectorStore::exact_top_k_batch(
+  self : VectorStore,
+  queries : VectorStore,
+  k : Int32,
+  threads~ : Int32 = 0,
+) -> Array[Array[ScoredNode]] raise PounceError {
+  if k < 0 || threads < 0 {
+    raise InvalidParam("k (\{k}) and threads (\{threads}) must be >= 0")
+  }
+  let nq = queries.len()
+  if nq == 0 {
+    return []
+  }
+  if self.n == 0 || k == 0 {
+    let empty : Array[Array[ScoredNode]] = Array(capacity=nq)
+    for _q in 0..<nq {
+      empty.push([])
+    }
+    return empty
+  }
+  if queries.dim() != self.dim {
+    raise InvalidDimension(
+      "queries dim \{queries.dim()} != store dim \{self.dim}",
+    )
+  }
+  if queries.metric() != self.metric {
+    raise MetricMismatch("queries metric does not match store metric")
+  }
+  let cap = if k < self.n { k } else { self.n }
+  let total_out = checked_mul_i32(nq, cap, "exact_top_k_batch output")
+  let out_ids = FixedArray::make(total_out, 0)
+  let out_dists = FixedArray::make(total_out, 0.0)
+  let rc = simd_exact_top_k_batch(
+    self.data,
+    self.n,
+    queries.data,
+    nq,
+    self.dim,
+    self.metric,
+    cap,
+    threads,
+    out_ids,
+    out_dists,
+  )
+  if rc != 0 {
+    raise InvalidParam("exact_top_k_batch native kernel failed (rc=\{rc})")
+  }
+  let results : Array[Array[ScoredNode]] = Array(capacity=nq)
+  for q in 0..<nq {
+    let row : Array[ScoredNode] = Array(capacity=cap)
+    let off = q * cap
+    for j in 0..<cap {
+      row.push({ id: out_ids[off + j], dist: out_dists[off + j], })
+    }
+    results.push(row)
+  }
+  results
 }

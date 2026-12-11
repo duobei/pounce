@@ -58,3 +58,47 @@ fn native_read_vecs_bytes(
 ) -> Bytes raise PounceError {
   raise IoError("file I/O is only supported on native target: \{path}")
 }
+
+///|
+fn simd_exact_top_k_batch(
+  base : FixedArray[Float],
+  n_base : Int32,
+  queries : FixedArray[Float],
+  n_queries : Int32,
+  dim : Int32,
+  metric : Metric,
+  k : Int32,
+  _num_threads : Int32,
+  out_ids : FixedArray[Int32],
+  out_dists : FixedArray[Double],
+) -> Int32 {
+  if n_base == 0 || n_queries == 0 || k <= 0 {
+    return 0
+  }
+  let cap = if k < n_base { k } else { n_base }
+  for q in 0..<n_queries {
+    let q_off = q * dim
+    let heap = MaxHeap::new()
+    for id in 0..<n_base {
+      let b_off = id * dim
+      let dist = match metric {
+        L2Sq => simd_l2_sq(base, b_off, queries, q_off, dim)
+        Dot => -simd_dot(base, b_off, queries, q_off, dim)
+        Cosine => 1.0 - simd_dot(base, b_off, queries, q_off, dim)
+      }
+      if heap.length() < cap {
+        heap.push({ id, dist, })
+      } else if dist < heap.peek().dist {
+        ignore(heap.pop())
+        heap.push({ id, dist, })
+      }
+    }
+    let sorted = heap.into_sorted_asc()
+    let dst_off = q * cap
+    for j in 0..<cap {
+      out_ids[dst_off + j] = sorted[j].id
+      out_dists[dst_off + j] = sorted[j].dist
+    }
+  }
+  0
+}

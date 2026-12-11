@@ -189,36 +189,122 @@ pub fn AugmentedGraph::build_base(
   if n <= 1 || m_base == 0 {
     return g
   }
-  let scratch = SearchScratch::new(n)
   let eff_con = if ef_con < m_base { m_base } else { ef_con }
-  for u = 1; u < n; u = u + 1 {
-    let q_u = store.copy_row_fixed(u)
-    let cands = g.beam_search_prepared(q_u, eff_con, eff_con, scratch, false)
-    let chosen = select_neighbors_heuristic(store, u, cands, m_base)
-    g.set_base_neighbors(u, chosen)
-    for i = 0; i < chosen.length(); i = i + 1 {
-      let v = chosen[i]
-      if g.has_base_edge(v, u) {
+  g.link_node_range(1, n, eff_con)
+  g
+}
+
+///|
+/// Link newly appended nodes `[start_id, end_id)` into the base graph using HNSW diversity pruning.
+fn AugmentedGraph::link_node_range(
+  self : AugmentedGraph,
+  start_id : Int32,
+  end_id : Int32,
+  eff_con : Int32,
+) -> Unit raise PounceError {
+  let n = self.store.len()
+  if start_id >= end_id || self.m_base == 0 {
+    return
+  }
+  let scratch = SearchScratch::new(n)
+  let m_base = self.m_base
+  for u in start_id..<end_id {
+    let q_u = self.store.copy_row_fixed(u)
+    let cands = self.beam_search_prepared(q_u, eff_con, eff_con, scratch, false)
+    let chosen = select_neighbors_heuristic(self.store, u, cands, m_base)
+    self.set_base_neighbors(u, chosen)
+    for v in chosen {
+      if self.has_base_edge(v, u) {
         continue
       }
-      let deg_v = g.base_deg[v]
+      let deg_v = self.base_deg[v]
       let off_v = v * m_base
       if deg_v < m_base {
-        g.base_edges[off_v + deg_v] = u
-        g.base_deg[v] = deg_v + 1
+        self.base_edges[off_v + deg_v] = u
+        self.base_deg[v] = deg_v + 1
       } else {
-        let pool : Array[ScoredNode] = []
-        for j = 0; j < deg_v; j = j + 1 {
-          let nb = g.base_edges[off_v + j]
-          pool.push({ id: nb, dist: store.dist_between_unchecked(v, nb), })
+        let pool : Array[ScoredNode] = Array(capacity=deg_v + 1)
+        for j in 0..<deg_v {
+          let nb = self.base_edges[off_v + j]
+          pool.push({ id: nb, dist: self.store.dist_between_unchecked(v, nb), })
         }
-        pool.push({ id: u, dist: store.dist_between_unchecked(v, u), })
-        let pruned = select_neighbors_heuristic(store, v, pool, m_base)
-        g.set_base_neighbors(v, pruned)
+        pool.push({ id: u, dist: self.store.dist_between_unchecked(v, u), })
+        let pruned = select_neighbors_heuristic(self.store, v, pool, m_base)
+        self.set_base_neighbors(v, pruned)
       }
     }
   }
-  g
+}
+
+///|
+/// Incrementally insert new vectors into this graph, preserving all existing base E and added E+ edges.
+pub fn AugmentedGraph::insert_nodes(
+  self : AugmentedGraph,
+  new_vecs : VectorStore,
+  ef_con : Int32,
+) -> AugmentedGraph raise PounceError {
+  if ef_con < 0 {
+    raise InvalidParam("ef_con (\{ef_con}) must be >= 0")
+  }
+  if new_vecs.len() == 0 {
+    return self
+  }
+  let old_n = self.store.len()
+  if old_n == 0 {
+    if new_vecs.metric() != self.store.metric() {
+      raise MetricMismatch("new_vecs metric does not match graph metric")
+    }
+    if self.store.dim() > 0 && new_vecs.dim() != self.store.dim() {
+      raise InvalidDimension(
+        "new_vecs dim \{new_vecs.dim()} != graph dim \{self.store.dim()}",
+      )
+    }
+    return AugmentedGraph::build_base(new_vecs, self.m_base, self.m_add, ef_con)
+  }
+  let merged = self.store.concat(new_vecs)
+  let new_n = merged.len()
+  let base_slots = checked_mul_i32(
+    new_n,
+    self.m_base,
+    "insert_nodes base_edges",
+  )
+  let add_slots = checked_mul_i32(new_n, self.m_add, "insert_nodes add_edges")
+  let base_edges = FixedArray::make(base_slots, -1)
+  let base_deg = FixedArray::make(new_n, 0)
+  let add_edges = FixedArray::make(add_slots, -1)
+  let add_deg = FixedArray::make(new_n, 0)
+  let add_batch = FixedArray::make(add_slots, 0)
+
+  let old_base_slots = old_n * self.m_base
+  for i in 0..<old_base_slots {
+    base_edges[i] = self.base_edges[i]
+  }
+  for i in 0..<old_n {
+    base_deg[i] = self.base_deg[i]
+  }
+  let old_add_slots = old_n * self.m_add
+  for i in 0..<old_add_slots {
+    add_edges[i] = self.add_edges[i]
+    add_batch[i] = self.add_batch[i]
+  }
+  for i in 0..<old_n {
+    add_deg[i] = self.add_deg[i]
+  }
+
+  let grown : AugmentedGraph = {
+    store: merged,
+    m_base: self.m_base,
+    m_add: self.m_add,
+    base_edges,
+    base_deg,
+    add_edges,
+    add_deg,
+    add_batch,
+    ep: self.ep,
+  }
+  let eff_con = if ef_con < self.m_base { self.m_base } else { ef_con }
+  grown.link_node_range(old_n, new_n, eff_con)
+  grown
 }
 
 ///|

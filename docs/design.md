@@ -173,6 +173,17 @@ tiger-mbt/
 - [ ] 引入真实公开数据集（如 SIFT-1M / 开源跨模态子集）做完整 Recall-QPS 曲线评测
 
 ### Phase 3：工程扩展（按需）
-- [ ] 通过 C 线程池 stub 并行化 Algorithm 2 的批次内回放
-- [ ] 支持增量动态插入新底库向量与新历史查询批次在线增强
+- [x] 通过 C `pthreads` stub 并行化批量精确近邻预计算（`exact_top_k_batch`，实测 6.8x 加速）
+- [x] 支持增量动态插入新底库向量（`insert_base`）与新历史查询批次在线增强（`ingest_history` / `ingest_history_auto`）
+- [x] `PNC` v2 持久化（保留 `next_batch_id` 与 `p`/`g` 效用状态，向下兼容 v1）
 - [ ] 探索与 `cue` 项目的可选桥接（当单库向量规模跨过 10 万+ 门槛时无缝切换）
+
+---
+
+## 7. 备选路线记录：100% 纯 MoonBit 去 C 化路线（Route B）
+
+当前采用 **路线 A（纯 MoonBit 主体 + 轻量 C11 `pounce_stub.c`）**，通过 `moon.pkg` 的 `targets` 仅在 `native` 启用 C stub，`wasm` / `wasm-gc` / `js` 仍通过 `simd_fallback.mbt` 保持 100% 纯 MoonBit 可编译。
+
+若未来希望彻底移除 `pounce_stub.c` 实现 **100% 纯 MoonBit 零 FFI**，需等待或接受以下两个前提条件（基于 MoonBit `0.1.20261126` 实测核验）：
+1. **SIMD 浮点硬件原语**：当前标准库 `moonbitlang/core/simd` 的 `f32x4_add` / `f32x4_sub` / `f32x4_mul` 仍是 `f32x4_zip` 标量拆包实现，且严格 IEEE-754 下 LLVM 自动向量化易在累加循环静默失效。待 `core/simd` 将 `f32x4` + FMA 直接 lowering 到 NEON / AVX2 指令后，可将 `dist.mbt` 的距离内核无缝切回纯 MoonBit `V128`。
+2. **语言级多核线程**：当前 `moonbitlang/async` 为单线程事件循环（用户态代码仅运行于单核），且 RC 运行时非线程安全。待 MoonBit 提供语言级多核并行计算原语（或改由上层多进程分片并发），即可移除 `pounce_stub.c` 中的 `pthreads` 批量内核，同时用 `moonbitlang/x` 替代文件 I/O 与单调时钟，**对外公开 API 无需任何破坏性变更**。

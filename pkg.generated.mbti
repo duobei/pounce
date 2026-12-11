@@ -51,6 +51,7 @@ pub fn AugmentedGraph::augment_with_history(Self, VectorStore, Array[Array[Int32
 pub fn AugmentedGraph::beam_search(Self, Array[Float], Int32, Int32, SearchScratch, use_added? : Bool) -> Array[ScoredNode] raise PounceError
 pub fn AugmentedGraph::build_base(VectorStore, Int32, Int32, Int32) -> Self raise PounceError
 pub fn AugmentedGraph::entry_point(Self) -> Int32
+pub fn AugmentedGraph::insert_nodes(Self, VectorStore, Int32) -> Self raise PounceError
 pub fn AugmentedGraph::num_nodes(Self) -> Int32
 pub fn AugmentedGraph::total_added_edges(Self) -> Int32
 pub fn AugmentedGraph::total_base_edges(Self) -> Int32
@@ -102,8 +103,13 @@ pub struct TigerIndex {
 pub fn TigerIndex::build(VectorStore, VectorStore, Array[Array[Int32]], Int32, Int32, Int32, TigerConfig) -> Self raise PounceError
 pub fn TigerIndex::from_bytes(Bytes) -> Self raise PounceError
 pub fn TigerIndex::graph(Self) -> AugmentedGraph
+pub fn TigerIndex::hist_count(Self) -> Int32
+pub fn TigerIndex::ingest_history(Self, VectorStore, Array[Array[Int32]]) -> Unit raise PounceError
+pub fn TigerIndex::ingest_history_auto(Self, VectorStore, Int32, threads? : Int32) -> Unit raise PounceError
+pub fn TigerIndex::insert_base(Self, VectorStore, ef_con? : Int32) -> Unit raise PounceError
 pub fn TigerIndex::load(String) -> Self raise PounceError
 pub fn TigerIndex::new_scratches(Self) -> (SearchScratch, SearchScratch)
+pub fn TigerIndex::next_batch_id(Self) -> Int32
 pub fn TigerIndex::save(Self, String) -> Unit raise PounceError
 pub fn TigerIndex::search(Self, Array[Float], Int32, Int32, SearchScratch, SearchScratch) -> Array[ScoredNode] raise PounceError
 pub fn TigerIndex::to_bytes(Self) -> Bytes raise PounceError
@@ -115,6 +121,7 @@ pub fn VectorStore::copy_row(Self, Int32) -> Array[Float] raise PounceError
 pub fn VectorStore::dim(Self) -> Int32
 pub fn VectorStore::dist_between(Self, Int32, Int32) -> Double raise PounceError
 pub fn VectorStore::exact_top_k(Self, Array[Float], Int32) -> Array[ScoredNode] raise PounceError
+pub fn VectorStore::exact_top_k_batch(Self, Self, Int32, threads? : Int32) -> Array[Array[ScoredNode]] raise PounceError
 pub fn VectorStore::from_flat(Int32, Int32, Metric, Array[Float]) -> Self raise PounceError
 pub fn VectorStore::from_rows(Metric, Array[Array[Float]]) -> Self raise PounceError
 pub fn VectorStore::len(Self) -> Int32
