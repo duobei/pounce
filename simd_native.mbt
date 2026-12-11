@@ -45,6 +45,21 @@ extern "c" fn pounce_read_vecs_file(
 ) -> Bytes = "pounce_read_vecs_file"
 
 ///|
+#borrow(base, queries, out_ids, out_dists)
+extern "c" fn pounce_exact_top_k_batch_f32(
+  base : FixedArray[Float],
+  n_base : Int32,
+  queries : FixedArray[Float],
+  n_queries : Int32,
+  dim : Int32,
+  metric_tag : Int32,
+  k : Int32,
+  num_threads : Int32,
+  out_ids : FixedArray[Int32],
+  out_dists : FixedArray[Double],
+) -> Int32 = "pounce_exact_top_k_batch_f32"
+
+///|
 /// Return the name of the active distance kernel backend (`"neon"`, `"avx2"`, or `"scalar-c"`).
 pub fn simd_backend_name() -> String {
   match pounce_simd_backend_id() {
@@ -114,4 +129,31 @@ fn native_read_vecs_bytes(
     raise IoError("failed to read vecs file: \{path}")
   }
   bytes
+}
+
+///|
+fn simd_exact_top_k_batch(
+  base : FixedArray[Float],
+  n_base : Int32,
+  queries : FixedArray[Float],
+  n_queries : Int32,
+  dim : Int32,
+  metric : Metric,
+  k : Int32,
+  num_threads : Int32,
+  out_ids : FixedArray[Int32],
+  out_dists : FixedArray[Double],
+) -> Int32 {
+  pounce_exact_top_k_batch_f32(
+    base,
+    n_base,
+    queries,
+    n_queries,
+    dim,
+    metric_to_tag(metric),
+    k,
+    num_threads,
+    out_ids,
+    out_dists,
+  )
 }

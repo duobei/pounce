@@ -12,7 +12,10 @@ const PNC_MAGIC_2 : Byte = b'C'
 const PNC_MAGIC_3 : Byte = b'1'
 
 ///|
-const PNC_VERSION : UInt32 = 1U
+const PNC_VERSION_V1 : UInt32 = 1U
+
+///|
+const PNC_VERSION_V2 : UInt32 = 2U
 
 ///|
 const PNC_HEADER_LEN : Int32 = 24
@@ -374,14 +377,20 @@ fn read_graph(r : BinReader) -> AugmentedGraph raise PounceError {
 }
 
 ///|
-/// Serialize a `TigerIndex` into a self-verifying little-endian `PNC1` binary blob.
+/// Serialize a `TigerIndex` into a self-verifying little-endian `PNC` v2 binary blob
+/// (including persistent `next_batch_id` and `p`/`g` edge utility statistics for incremental ingestion).
 pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
+  let stats_keys : Array[Int64] = Array(capacity=self.edge_stats.length())
+  self.edge_stats.each(fn(k, _v) { stats_keys.push(k) })
+  stats_keys.sort_by(fn(a, b) { if a < b { -1 } else if a > b { 1 } else { 0 } })
+
   let mut est : Int64 = PNC_HEADER_LEN.to_int64() + 40L + 4L
   est = est + estimate_graph_bytes(self.graph)
   est = est + estimate_graph_bytes(self.hist_graph)
   for row in self.hist_gt {
     est = est + 4L + row.length().to_int64() * 4L
   }
+  est = est + 8L + stats_keys.length().to_int64() * 16L
   if est > 0x7FFFFFF0L {
     raise InvalidLength("serialized TigerIndex exceeds 2 GiB limit (\{est} B)")
   }
@@ -392,7 +401,7 @@ pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
   out.buf.push(PNC_MAGIC_1)
   out.buf.push(PNC_MAGIC_2)
   out.buf.push(PNC_MAGIC_3)
-  out.write_u32_le(PNC_VERSION)
+  out.write_u32_le(PNC_VERSION_V2)
   out.write_u32_le(0U)
   out.write_u32_le(0U) // payload_len placeholder at offset 12
   out.write_u64_le(0UL) // checksum placeholder at offset 16
@@ -420,6 +429,17 @@ pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
     }
   }
 
+  // v2 incremental state: next_batch_id + deterministic sorted edge_stats (u, x, p, g)
+  out.write_i32_le(self.next_batch_id)
+  out.write_i32_le(stats_keys.length())
+  for key in stats_keys {
+    let st = self.edge_stats.get(key).unwrap()
+    out.write_i32_le(unpack_src(key))
+    out.write_i32_le(unpack_dst(key))
+    out.write_i32_le(st.p)
+    out.write_i32_le(st.g)
+  }
+
   let total_len = out.buf.length()
   let payload_len = total_len - PNC_HEADER_LEN
   let checksum = fnv1a_64_array(out.buf, PNC_HEADER_LEN, total_len)
@@ -429,7 +449,7 @@ pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
 }
 
 ///|
-/// Deserialize and strictly validate a `TigerIndex` from a `PNC1` binary blob.
+/// Deserialize and strictly validate a `TigerIndex` from a `PNC` v1 or v2 binary blob.
 pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
   if bytes.length() < PNC_HEADER_LEN {
     raise InvalidFormat(
@@ -445,9 +465,9 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
   let r = BinReader::new(bytes)
   r.pos = 4
   let version = r.read_u32_le()
-  if version != PNC_VERSION {
+  if version != PNC_VERSION_V1 && version != PNC_VERSION_V2 {
     raise InvalidFormat(
-      "unsupported PNC version \{version} (expected \{PNC_VERSION})",
+      "unsupported PNC version \{version} (expected \{PNC_VERSION_V1} or \{PNC_VERSION_V2})",
     )
   }
   let flags = r.read_u32_le()
@@ -557,13 +577,66 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
     hist_gt.push(row)
   }
 
+  // Compute maximum batch stamp present in added edges for monotonic batch validation.
+  let mut max_add_batch = 0
+  for u in 0..<n_base {
+    let adeg = graph.add_deg[u]
+    let aoff = u * graph.m_add
+    for i in 0..<adeg {
+      let b = graph.add_batch[aoff + i]
+      if b > max_add_batch {
+        max_add_batch = b
+      }
+    }
+  }
+
+  let edge_stats : Map[Int64, EdgeStats] = Map([])
+  let mut next_batch_id = if max_add_batch >= 2147483647 {
+    raise InvalidFormat("max added edge batch stamp overflows next_batch_id")
+  } else {
+    max_add_batch + 1
+  }
+
+  if version == PNC_VERSION_V2 {
+    next_batch_id = r.read_i32_le()
+    if next_batch_id < 1 || next_batch_id <= max_add_batch {
+      raise InvalidFormat(
+        "invalid next_batch_id \{next_batch_id} (max_add_batch=\{max_add_batch})",
+      )
+    }
+    let stats_len = r.read_i32_le()
+    if stats_len < 0 {
+      raise InvalidFormat("negative edge_stats length \{stats_len}")
+    }
+    r.ensure(checked_mul_i32(stats_len, 16, "edge_stats"))
+    for _i in 0..<stats_len {
+      let u = r.read_i32_le()
+      let x = r.read_i32_le()
+      let p = r.read_i32_le()
+      let g = r.read_i32_le()
+      if u < 0 || u >= n_base || x < 0 || x >= n_base || u == x {
+        raise InvalidId(
+          "invalid edge_stats endpoints (\{u} -> \{x}) for n_base=\{n_base}",
+        )
+      }
+      if p < 0 || g < 0 || p > MAX_EDGE_STAT || g > MAX_EDGE_STAT {
+        raise InvalidFormat("invalid edge_stats utility (p=\{p}, g=\{g})")
+      }
+      let key = pack_edge(u, x)
+      if edge_stats.contains(key) {
+        raise InvalidFormat("duplicate edge_stats key (\{u} -> \{x})")
+      }
+      edge_stats[key] = { p, g, }
+    }
+  }
+
   if r.remaining() != 0 {
     raise InvalidFormat(
       "trailing \{r.remaining()} unconsumed bytes in PNC1 payload",
     )
   }
 
-  { graph, hist_graph, hist_gt, config, }
+  { graph, hist_graph, hist_gt, config, edge_stats, next_batch_id, }
 }
 
 ///|

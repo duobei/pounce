@@ -180,7 +180,7 @@ test "pnc1 rejects sparse-degree OOM DoS and non-unit cosine vectors" {
   w.buf.push(PNC_MAGIC_1)
   w.buf.push(PNC_MAGIC_2)
   w.buf.push(PNC_MAGIC_3)
-  w.write_u32_le(PNC_VERSION)
+  w.write_u32_le(PNC_VERSION_V1)
   w.write_u32_le(0U)
   w.write_u32_le(0U)
   w.write_u64_le(0UL)
@@ -252,4 +252,23 @@ test "native streaming load_fvecs and load_ivecs honor max_vecs on disk" {
   assert_eq(loaded_gt.length(), 2)
   assert_eq(loaded_gt[0], [1, 2])
   assert_eq(loaded_gt[1], [3, 4, 5])
+}
+
+///|
+test "edge stats saturate safely without Int32 overflow and empty insert_nodes checks dim" {
+  let stats : Map[Int64, EdgeStats] = Map([])
+  let key = pack_edge(0, 1)
+  stats[key] = { p: MAX_EDGE_STAT, g: MAX_EDGE_STAT, }
+  inc_p(stats, key)
+  inc_g(stats, key)
+  assert_eq(edge_utility(stats, 0, 1), MAX_EDGE_STAT * 2)
+
+  // Empty graph with dim=4 rejects inserting dim=2 vectors
+  let empty4 = VectorStore::from_flat(0, 4, L2Sq, [])
+  let g4 = AugmentedGraph::build_base(empty4, 4, 4, 8)
+  let v2 = VectorStore::from_rows(L2Sq, [
+    [Float::from_double(1.0), Float::from_double(2.0)],
+  ])
+  let res : AugmentedGraph? = Some(g4.insert_nodes(v2, 8)) catch { _ => None }
+  assert_true(res is None)
 }

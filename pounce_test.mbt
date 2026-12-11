@@ -405,3 +405,124 @@ test "simd backend name and monotonic clock work" {
   let t1 = @pounce.monotonic_now_ns()
   assert_true(t1 >= t0)
 }
+
+///|
+test "parallel exact_top_k_batch matches single-query exact_top_k across metrics" {
+  let (base_l2, hist_l2, _) = @pounce.generate_synthetic_ood(
+    200, 32, 4, 24, 5, 31415UL,
+  )
+  let b1 = base_l2.exact_top_k_batch(hist_l2, 10, threads=1)
+  let b4 = base_l2.exact_top_k_batch(hist_l2, 10, threads=4)
+  assert_eq(b1.length(), 32)
+  assert_eq(b4.length(), 32)
+  for q in 0..<hist_l2.len() {
+    let single = base_l2.exact_top_k(hist_l2.copy_row(q), 10)
+    assert_eq(b1[q].length(), single.length())
+    assert_eq(b4[q].length(), single.length())
+    for j in 0..<single.length() {
+      assert_eq(b1[q][j].id, single[j].id)
+      assert_eq(b4[q][j].id, single[j].id)
+      assert_true((b4[q][j].dist - single[j].dist).abs() < 1.0e-6)
+    }
+  }
+
+  // Cosine metric + k > n edge case
+  let cos_base = @pounce.VectorStore::from_rows(Cosine, [
+    [Float::from_double(1.0), Float::from_double(0.0), Float::from_double(0.0)],
+    [Float::from_double(0.0), Float::from_double(1.0), Float::from_double(0.0)],
+    [Float::from_double(1.0), Float::from_double(1.0), Float::from_double(0.0)],
+  ])
+  let cos_q = @pounce.VectorStore::from_rows(Cosine, [
+    [Float::from_double(1.0), Float::from_double(0.1), Float::from_double(0.0)],
+    [Float::from_double(0.0), Float::from_double(2.0), Float::from_double(0.0)],
+  ])
+  let cos_res = cos_base.exact_top_k_batch(cos_q, 10, threads=2)
+  assert_eq(cos_res[0].length(), 3)
+  assert_eq(cos_res[0][0].id, 0)
+  assert_eq(cos_res[1][0].id, 1)
+}
+
+///|
+test "incremental insert_base, ingest_history_auto, and PNC v2 state round-trip" {
+  let (full_base, full_hist, test_queries) = @pounce.generate_synthetic_ood(
+    240, 60, 12, 24, 6, 77777UL,
+  )
+  // Split base into 160 initial + 80 incremental
+  let init_rows : Array[Array[Float]] = []
+  for i in 0..<160 {
+    init_rows.push(full_base.copy_row(i))
+  }
+  let extra_rows : Array[Array[Float]] = []
+  for i in 160..<240 {
+    extra_rows.push(full_base.copy_row(i))
+  }
+  let init_base = @pounce.VectorStore::from_rows(L2Sq, init_rows)
+  let extra_base = @pounce.VectorStore::from_rows(L2Sq, extra_rows)
+
+  // Split hist into 30 initial + 30 incremental
+  let hist1_rows : Array[Array[Float]] = []
+  for i in 0..<30 {
+    hist1_rows.push(full_hist.copy_row(i))
+  }
+  let hist2_rows : Array[Array[Float]] = []
+  for i in 30..<60 {
+    hist2_rows.push(full_hist.copy_row(i))
+  }
+  let hist1 = @pounce.VectorStore::from_rows(L2Sq, hist1_rows)
+  let hist2 = @pounce.VectorStore::from_rows(L2Sq, hist2_rows)
+
+  let gt1_nodes = init_base.exact_top_k_batch(hist1, 12, threads=2)
+  let gt1 : Array[Array[Int32]] = []
+  for row in gt1_nodes {
+    let ids : Array[Int32] = []
+    for item in row {
+      ids.push(item.id)
+    }
+    gt1.push(ids)
+  }
+
+  let cfg : @pounce.TigerConfig = {
+    ef_sim: 12,
+    batch_size: 15,
+    m_hist: 8,
+    ef_con_hist: 24,
+    top_m: 4,
+    ef_hist: 8,
+    beta: 0.6,
+    eta: 0.15,
+  }
+  let idx = @pounce.TigerIndex::build(init_base, hist1, gt1, 8, 12, 32, cfg)
+  assert_eq(idx.graph().num_nodes(), 160)
+  assert_eq(idx.hist_count(), 30)
+  assert_eq(idx.next_batch_id(), 3)
+
+  // Save & reload PNC v2 before incremental updates
+  let reloaded = @pounce.TigerIndex::from_bytes(idx.to_bytes())
+  assert_eq(reloaded.next_batch_id(), 3)
+
+  // Incrementally insert 80 new base vectors and ingest 30 new historical queries
+  reloaded.insert_base(extra_base, ef_con=32)
+  assert_eq(reloaded.graph().num_nodes(), 240)
+  reloaded.ingest_history_auto(hist2, 12, threads=2)
+  assert_eq(reloaded.hist_count(), 60)
+  assert_eq(reloaded.next_batch_id(), 5)
+
+  // Verify newly inserted vectors are directly retrievable as exact top-1 and overall recall is high
+  let (sb, sh) = reloaded.new_scratches()
+  let q_new = full_base.copy_row(200)
+  let r_new = reloaded.graph().beam_search(q_new, 5, 64, sb)
+  assert_eq(r_new[0].id, 200)
+  assert_true(r_new[0].dist < 1.0e-6)
+
+  let mut hits = 0.0
+  for q in test_queries {
+    let exact = full_base.exact_top_k(q, 8)
+    let gt : Array[Int32] = []
+    for item in exact {
+      gt.push(item.id)
+    }
+    let res = reloaded.search(q, 8, 96, sb, sh)
+    hits = hits + @pounce.recall_at_k(res, gt, 8)
+  }
+  assert_true(hits / test_queries.length().to_double() >= 0.85)
+}

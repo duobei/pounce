@@ -10,7 +10,7 @@ fn run_bench() -> Unit raise @pounce.PounceError {
   let k = 10
   let k_gt = 25
 
-  println("Pounce (虎迹) — Phase 2 TIGER OOD Vector Search Benchmark")
+  println("Pounce (虎迹) — Phase 3 TIGER OOD Vector Search Benchmark")
   println("SIMD Backend: \{@pounce.simd_backend_name()}")
   println(
     "Dataset: N_base=\{n_base}, N_hist=\{n_hist}, N_test=\{n_test}, dim=\{dim}, clusters=\{n_clusters}",
@@ -20,12 +20,23 @@ fn run_bench() -> Unit raise @pounce.PounceError {
     n_base, n_hist, n_test, dim, n_clusters, 20261211UL,
   )
 
-  let hist_gt : Array[Array[Int32]] = Array(capacity=hist_store.len())
-  for h in 0..<hist_store.len() {
-    let q = hist_store.copy_row(h)
-    let exact = base_store.exact_top_k(q, k_gt)
-    let ids : Array[Int32] = Array(capacity=exact.length())
-    for item in exact {
+  // Benchmark parallel exact_top_k_batch (1 thread vs auto pthreads + SIMD)
+  let t_gt1_0 = @pounce.monotonic_now_ns()
+  ignore(base_store.exact_top_k_batch(hist_store, k_gt, threads=1))
+  let t_gt1_1 = @pounce.monotonic_now_ns()
+  let t_gtp_0 = @pounce.monotonic_now_ns()
+  let hist_gt_nodes = base_store.exact_top_k_batch(hist_store, k_gt, threads=0)
+  let t_gtp_1 = @pounce.monotonic_now_ns()
+  let gt_1t_ms = (t_gt1_1 - t_gt1_0).to_double() / 1000000.0
+  let gt_mt_ms = (t_gtp_1 - t_gtp_0).to_double() / 1000000.0
+  println(
+    "Exact GT (\{n_hist}x\{n_base}x\{dim}d): 1T=\{gt_1t_ms} ms, multi-thread=\{gt_mt_ms} ms",
+  )
+
+  let hist_gt : Array[Array[Int32]] = Array(capacity=hist_gt_nodes.length())
+  for row in hist_gt_nodes {
+    let ids : Array[Int32] = Array(capacity=row.length())
+    for item in row {
       ids.push(item.id)
     }
     hist_gt.push(ids)
@@ -74,7 +85,7 @@ fn run_bench() -> Unit raise @pounce.PounceError {
   let load_ms = (t_load1 - t_load0).to_double() / 1000000.0
   let kb = blob.length().to_double() / 1024.0
   println(
-    "Persistence (PNC1): size=\{kb} KB, serialize=\{ser_ms} ms, disk_load=\{load_ms} ms",
+    "Persistence (PNC2): size=\{kb} KB, serialize=\{ser_ms} ms, disk_load=\{load_ms} ms",
   )
 
   let (base_scratch, hist_scratch) = idx.new_scratches()
