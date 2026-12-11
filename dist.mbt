@@ -9,6 +9,8 @@ pub suberror PounceError {
   InvalidParam(String)
   NonFiniteValue(String)
   ScratchTooSmall(String)
+  InvalidFormat(String)
+  IoError(String)
 }
 
 ///|
@@ -21,6 +23,8 @@ pub impl Show for PounceError with fn output(self, logger) {
     InvalidParam(msg) => logger.write_string("InvalidParam: \{msg}")
     NonFiniteValue(msg) => logger.write_string("NonFiniteValue: \{msg}")
     ScratchTooSmall(msg) => logger.write_string("ScratchTooSmall: \{msg}")
+    InvalidFormat(msg) => logger.write_string("InvalidFormat: \{msg}")
+    IoError(msg) => logger.write_string("IoError: \{msg}")
   }
 }
 
@@ -193,28 +197,9 @@ fn VectorStore::dist_to_prepared(
   let base = id * self.dim
   let d = self.dim
   match self.metric {
-    L2Sq => {
-      let mut sum : Double = 0.0
-      for i = 0; i < d; i = i + 1 {
-        let diff = self.data[base + i].to_double() - query[i].to_double()
-        sum = sum + diff * diff
-      }
-      sum
-    }
-    Dot => {
-      let mut dot : Double = 0.0
-      for i = 0; i < d; i = i + 1 {
-        dot = dot + self.data[base + i].to_double() * query[i].to_double()
-      }
-      -dot
-    }
-    Cosine => {
-      let mut dot : Double = 0.0
-      for i = 0; i < d; i = i + 1 {
-        dot = dot + self.data[base + i].to_double() * query[i].to_double()
-      }
-      1.0 - dot
-    }
+    L2Sq => simd_l2_sq(self.data, base, query, 0, d)
+    Dot => -simd_dot(self.data, base, query, 0, d)
+    Cosine => 1.0 - simd_dot(self.data, base, query, 0, d)
   }
 }
 
@@ -241,31 +226,9 @@ fn VectorStore::dist_between_unchecked(
   let base_b = b * self.dim
   let d = self.dim
   match self.metric {
-    L2Sq => {
-      let mut sum : Double = 0.0
-      for i = 0; i < d; i = i + 1 {
-        let diff = self.data[base_a + i].to_double() -
-          self.data[base_b + i].to_double()
-        sum = sum + diff * diff
-      }
-      sum
-    }
-    Dot => {
-      let mut dot : Double = 0.0
-      for i = 0; i < d; i = i + 1 {
-        dot = dot +
-          self.data[base_a + i].to_double() * self.data[base_b + i].to_double()
-      }
-      -dot
-    }
-    Cosine => {
-      let mut dot : Double = 0.0
-      for i = 0; i < d; i = i + 1 {
-        dot = dot +
-          self.data[base_a + i].to_double() * self.data[base_b + i].to_double()
-      }
-      1.0 - dot
-    }
+    L2Sq => simd_l2_sq(self.data, base_a, self.data, base_b, d)
+    Dot => -simd_dot(self.data, base_a, self.data, base_b, d)
+    Cosine => 1.0 - simd_dot(self.data, base_a, self.data, base_b, d)
   }
 }
 

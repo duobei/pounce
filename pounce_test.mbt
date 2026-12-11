@@ -233,3 +233,175 @@ test "TIGER matches or beats base recall across ef and reduces NDC at high recal
   assert_true(avg_tiger >= 0.95)
   assert_true(tiger_ndc < base_ndc)
 }
+
+///|
+test "tiger index binary persistence round-trip and disk save/load" {
+  let (base_store, hist_store, test_queries) = @pounce.generate_synthetic_ood(
+    180, 50, 12, 32, 6, 99123UL,
+  )
+  let hist_gt : Array[Array[Int32]] = []
+  for h = 0; h < hist_store.len(); h = h + 1 {
+    let exact = base_store.exact_top_k(hist_store.copy_row(h), 12)
+    let ids : Array[Int32] = []
+    for j = 0; j < exact.length(); j = j + 1 {
+      ids.push(exact[j].id)
+    }
+    hist_gt.push(ids)
+  }
+  let cfg : @pounce.TigerConfig = {
+    ef_sim: 12,
+    batch_size: 25,
+    m_hist: 8,
+    ef_con_hist: 24,
+    top_m: 4,
+    ef_hist: 8,
+    beta: 0.6,
+    eta: 0.15,
+  }
+  let idx = @pounce.TigerIndex::build(
+    base_store, hist_store, hist_gt, 8, 12, 32, cfg,
+  )
+
+  // In-memory bytes round-trip
+  let blob = idx.to_bytes()
+  let loaded = @pounce.TigerIndex::from_bytes(blob)
+  assert_eq(loaded.graph().num_nodes(), idx.graph().num_nodes())
+  assert_eq(loaded.graph().total_base_edges(), idx.graph().total_base_edges())
+  assert_eq(loaded.graph().total_added_edges(), idx.graph().total_added_edges())
+
+  let (sb1, sh1) = idx.new_scratches()
+  let (sb2, sh2) = loaded.new_scratches()
+  for i = 0; i < test_queries.length(); i = i + 1 {
+    let r1 = idx.search(test_queries[i], 8, 32, sb1, sh1)
+    let r2 = loaded.search(test_queries[i], 8, 32, sb2, sh2)
+    assert_eq(r1.length(), r2.length())
+    for j = 0; j < r1.length(); j = j + 1 {
+      assert_eq(r1[j].id, r2[j].id)
+      assert_true((r1[j].dist - r2[j].dist).abs() < 1.0e-9)
+    }
+  }
+
+  // Native file save/load round-trip
+  let path = "/tmp/pounce_phase2_test.pnc1"
+  idx.save(path)
+  let from_disk = @pounce.TigerIndex::load(path)
+  assert_eq(
+    from_disk.graph().total_added_edges(),
+    idx.graph().total_added_edges(),
+  )
+}
+
+///|
+test "persistence rejects corrupted, truncated, and bad-magic blobs" {
+  let empty_base = @pounce.VectorStore::from_flat(0, 0, L2Sq, [])
+  let empty_hist = @pounce.VectorStore::from_flat(0, 0, L2Sq, [])
+  let empty_idx = @pounce.TigerIndex::build(
+    empty_base,
+    empty_hist,
+    [],
+    4,
+    4,
+    8,
+    @pounce.TigerConfig::default(),
+  )
+  let valid_blob = empty_idx.to_bytes()
+  let roundtrip = @pounce.TigerIndex::from_bytes(valid_blob)
+  assert_eq(roundtrip.graph().num_nodes(), 0)
+
+  // Truncated blob
+  let short_blob = Bytes::makei(10, fn(i) { valid_blob[i] })
+  let r_short : @pounce.TigerIndex? = Some(
+    @pounce.TigerIndex::from_bytes(short_blob),
+  ) catch {
+    _ => None
+  }
+  assert_true(r_short is None)
+
+  // Bad magic
+  let bad_magic = Bytes::makei(valid_blob.length(), fn(i) {
+    if i == 0 {
+      b'X'
+    } else {
+      valid_blob[i]
+    }
+  })
+  let r_magic : @pounce.TigerIndex? = Some(
+    @pounce.TigerIndex::from_bytes(bad_magic),
+  ) catch {
+    _ => None
+  }
+  assert_true(r_magic is None)
+
+  // Corrupted payload byte (checksum mismatch)
+  let corrupted = Bytes::makei(valid_blob.length(), fn(i) {
+    if i == valid_blob.length() - 1 {
+      (valid_blob[i].to_uint() ^ 0xFFU).to_byte()
+    } else {
+      valid_blob[i]
+    }
+  })
+  let r_corrupt : @pounce.TigerIndex? = Some(
+    @pounce.TigerIndex::from_bytes(corrupted),
+  ) catch {
+    _ => None
+  }
+  assert_true(r_corrupt is None)
+}
+
+///|
+test "fvecs and ivecs encode/parse round-trip and validation" {
+  let store = @pounce.VectorStore::from_rows(L2Sq, [
+    [
+      Float::from_double(1.5),
+      Float::from_double(-2.25),
+      Float::from_double(3.0),
+    ],
+    [Float::from_double(0.0), Float::from_double(4.5), Float::from_double(-1.0)],
+    [Float::from_double(-3.0), Float::from_double(2.0), Float::from_double(0.5)],
+  ])
+  let fbytes = @pounce.encode_fvecs(store)
+  let parsed_all = @pounce.parse_fvecs(fbytes, L2Sq)
+  assert_eq(parsed_all.len(), 3)
+  assert_eq(parsed_all.dim(), 3)
+  assert_true(
+    (parsed_all.dist_between(0, 1) - store.dist_between(0, 1)).abs() < 1.0e-5,
+  )
+
+  let parsed_cap = @pounce.parse_fvecs(fbytes, L2Sq, max_vecs=2)
+  assert_eq(parsed_cap.len(), 2)
+
+  // Truncated fvecs must fail
+  let bad_fbytes = Bytes::makei(fbytes.length() - 2, fn(i) { fbytes[i] })
+  let r_bad_f : @pounce.VectorStore? = Some(
+    @pounce.parse_fvecs(bad_fbytes, L2Sq),
+  ) catch {
+    _ => None
+  }
+  assert_true(r_bad_f is None)
+
+  // ivecs round-trip + max_vecs
+  let gt : Array[Array[Int32]] = [[10, 2, 7], [0, 5], [9, 8, 7, 6]]
+  let ibytes = @pounce.encode_ivecs(gt)
+  let parsed_gt = @pounce.parse_ivecs(ibytes)
+  assert_eq(parsed_gt.length(), 3)
+  assert_eq(parsed_gt[0], [10, 2, 7])
+  assert_eq(parsed_gt[1], [0, 5])
+  assert_eq(parsed_gt[2], [9, 8, 7, 6])
+
+  let parsed_gt_cap = @pounce.parse_ivecs(ibytes, max_vecs=2)
+  assert_eq(parsed_gt_cap.length(), 2)
+}
+
+///|
+test "simd backend name and monotonic clock work" {
+  let backend = @pounce.simd_backend_name()
+  assert_true(
+    backend == "neon" ||
+    backend == "avx2" ||
+    backend == "scalar-c" ||
+    backend == "moonbit",
+  )
+  let t0 = @pounce.monotonic_now_ns()
+  let t1 = @pounce.monotonic_now_ns()
+  assert_true(t1 >= t0)
+}
