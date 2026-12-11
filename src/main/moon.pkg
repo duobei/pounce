@@ -2,6 +2,7 @@ import {
   "duobei/pounce/src/bench",
   "duobei/pounce/src/dist",
   "duobei/pounce/src/tiger",
+  "moonbitlang/core/env",
 }
 
 pkgtype(kind: "executable")

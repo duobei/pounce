@@ -44,6 +44,7 @@ pub struct SearchScratch {
 pub fn SearchScratch::add_ndc(Self, Int32) -> Unit
 pub fn SearchScratch::cand(Self) -> MinHeap
 pub fn SearchScratch::capacity(Self) -> Int32
+pub fn SearchScratch::ensure_batch_cap(Self, Int32) -> (FixedArray[Int32], FixedArray[Double])
 pub fn SearchScratch::is_visited(Self, Int32) -> Bool
 pub fn SearchScratch::last_ndc(Self) -> Int32
 pub fn SearchScratch::mark_visited(Self, Int32) -> Unit

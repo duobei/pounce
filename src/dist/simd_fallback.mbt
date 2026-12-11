@@ -44,6 +44,7 @@ pub fn native_write_bytes(
   path : String,
   _data : Bytes,
 ) -> Unit raise PounceError {
+  ignore(@utf8.encode(path))
   raise IoError("file I/O is only supported on native target: \{path}")
 }
 
@@ -58,6 +59,35 @@ pub fn native_read_vecs_bytes(
   _max_vecs : Int32,
 ) -> Bytes raise PounceError {
   raise IoError("file I/O is only supported on native target: \{path}")
+}
+
+///|
+fn simd_dist_batch_ids(
+  base : FixedArray[Float],
+  n_base : Int32,
+  query : FixedArray[Float],
+  dim : Int32,
+  metric : Metric,
+  ids : FixedArray[Int32],
+  count : Int32,
+  out_dists : FixedArray[Double],
+) -> Int32 {
+  if count <= 0 {
+    return 0
+  }
+  for i in 0..<count {
+    let id = ids[i]
+    if id < 0 || id >= n_base {
+      return -1
+    }
+    let off = id * dim
+    out_dists[i] = match metric {
+      L2Sq => simd_l2_sq(base, off, query, 0, dim)
+      Dot => -simd_dot(base, off, query, 0, dim)
+      Cosine => 1.0 - simd_dot(base, off, query, 0, dim)
+    }
+  }
+  0
 }
 
 ///|

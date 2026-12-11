@@ -55,15 +55,7 @@ test "input validation rejects malformed stores, history, and scratches" {
   ])
   let hist = @pounce.VectorStore::from_rows(L2Sq, [[Float::from_double(0.5)]])
   let bad_id = Some(
-    @pounce.TigerIndex::build(
-      base,
-      hist,
-      [[99]],
-      4,
-      4,
-      8,
-      @pounce.TigerConfig::default(),
-    ),
+    @pounce.TigerIndex::build(base, hist, [[99]], m_base=4, m_add=4, ef_con=8),
   ) catch {
     _ => None
   }
@@ -74,10 +66,9 @@ test "input validation rejects malformed stores, history, and scratches" {
     base,
     hist,
     [[0, 0, 1]],
-    4,
-    4,
-    8,
-    @pounce.TigerConfig::default(),
+    m_base=4,
+    m_add=4,
+    ef_con=8,
   )
   let tiny = @pounce.SearchScratch::new(1)
   let (_, hs) = idx.new_scratches()
@@ -95,10 +86,9 @@ test "edge cases: N=0, N=1, k>N, empty hist_store, empty hist_gt, duplicate appr
     empty,
     empty,
     [],
-    4,
-    4,
-    8,
-    @pounce.TigerConfig::default(),
+    m_base=4,
+    m_add=4,
+    ef_con=8,
   )
   let (bs0, hs0) = idx0.new_scratches()
   assert_eq(idx0.search([], 5, 10, bs0, hs0).length(), 0)
@@ -109,10 +99,9 @@ test "edge cases: N=0, N=1, k>N, empty hist_store, empty hist_gt, duplicate appr
     one,
     empty,
     [],
-    4,
-    4,
-    8,
-    @pounce.TigerConfig::default(),
+    m_base=4,
+    m_add=4,
+    ef_con=8,
   )
   let (bs1, hs1) = idx1.new_scratches()
   let res1 = idx1.search([Float::from_double(3.0)], 10, 10, bs1, hs1)
@@ -125,10 +114,9 @@ test "edge cases: N=0, N=1, k>N, empty hist_store, empty hist_gt, duplicate appr
     one,
     hist1,
     [[]],
-    4,
-    4,
-    8,
-    @pounce.TigerConfig::default(),
+    m_base=4,
+    m_add=4,
+    ef_con=8,
   )
   let (bs2, hs2) = idx_empty_gt.new_scratches()
   let res2 = idx_empty_gt.search([Float::from_double(3.0)], 5, 5, bs2, hs2)
@@ -196,7 +184,13 @@ test "TIGER matches or beats base recall across ef and reduces NDC at high recal
     eta: 0.15,
   }
   let idx = @pounce.TigerIndex::build(
-    base_store, hist_store, hist_gt, 8, 16, 48, cfg,
+    base_store,
+    hist_store,
+    hist_gt,
+    m_base=8,
+    m_add=16,
+    ef_con=48,
+    config=cfg,
   )
   assert_true(idx.graph().total_added_edges() > 0)
 
@@ -259,7 +253,13 @@ test "tiger index binary persistence round-trip and disk save/load" {
     eta: 0.15,
   }
   let idx = @pounce.TigerIndex::build(
-    base_store, hist_store, hist_gt, 8, 12, 32, cfg,
+    base_store,
+    hist_store,
+    hist_gt,
+    m_base=8,
+    m_add=12,
+    ef_con=32,
+    config=cfg,
   )
 
   // In-memory bytes round-trip
@@ -281,14 +281,16 @@ test "tiger index binary persistence round-trip and disk save/load" {
     }
   }
 
-  // Native file save/load round-trip
-  let path = "/tmp/pounce_phase2_test.pnc1"
-  idx.save(path)
-  let from_disk = @pounce.TigerIndex::load(path)
-  assert_eq(
-    from_disk.graph().total_added_edges(),
-    idx.graph().total_added_edges(),
-  )
+  // Native file save/load round-trip (uses _build/ so it works on Linux, macOS, and Windows)
+  if @pounce.simd_backend_name() != "moonbit" {
+    let path = "_build/pounce_test_persist.pnc2"
+    idx.save(path)
+    let from_disk = @pounce.TigerIndex::load(path)
+    assert_eq(
+      from_disk.graph().total_added_edges(),
+      idx.graph().total_added_edges(),
+    )
+  }
 }
 
 ///|
@@ -299,10 +301,9 @@ test "persistence rejects corrupted, truncated, and bad-magic blobs" {
     empty_base,
     empty_hist,
     [],
-    4,
-    4,
-    8,
-    @pounce.TigerConfig::default(),
+    m_base=4,
+    m_add=4,
+    ef_con=8,
   )
   let valid_blob = empty_idx.to_bytes()
   let roundtrip = @pounce.TigerIndex::from_bytes(valid_blob)
@@ -491,7 +492,15 @@ test "incremental insert_base, ingest_history_auto, and PNC v2 state round-trip"
     beta: 0.6,
     eta: 0.15,
   }
-  let idx = @pounce.TigerIndex::build(init_base, hist1, gt1, 8, 12, 32, cfg)
+  let idx = @pounce.TigerIndex::build(
+    init_base,
+    hist1,
+    gt1,
+    m_base=8,
+    m_add=12,
+    ef_con=32,
+    config=cfg,
+  )
   assert_eq(idx.graph().num_nodes(), 160)
   assert_eq(idx.hist_count(), 30)
   assert_eq(idx.next_batch_id(), 3)
