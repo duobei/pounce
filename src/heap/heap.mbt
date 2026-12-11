@@ -1,5 +1,4 @@
 ///|
-/// A vector identifier paired with its distance to a query.
 #derive(Eq, Debug)
 pub(all) struct ScoredNode {
   id : Int32
@@ -7,7 +6,8 @@ pub(all) struct ScoredNode {
 }
 
 ///|
-fn cmp_scored_asc(a : ScoredNode, b : ScoredNode) -> Int32 {
+/// Tie-break equal distances by node ID to keep traversal deterministic across runs.
+pub fn cmp_scored_asc(a : ScoredNode, b : ScoredNode) -> Int32 {
   if a.dist < b.dist {
     -1
   } else if a.dist > b.dist {
@@ -15,27 +15,6 @@ fn cmp_scored_asc(a : ScoredNode, b : ScoredNode) -> Int32 {
   } else {
     a.id.compare(b.id)
   }
-}
-
-///|
-/// Binary min-heap ordered by ascending `dist` (tie-broken by ascending `id`).
-priv struct MinHeap {
-  items : Array[ScoredNode]
-}
-
-///|
-fn MinHeap::new() -> MinHeap {
-  { items: [], }
-}
-
-///|
-fn MinHeap::clear(self : MinHeap) -> Unit {
-  self.items.clear()
-}
-
-///|
-fn MinHeap::is_empty(self : MinHeap) -> Bool {
-  self.items.length() == 0
 }
 
 ///|
@@ -49,7 +28,27 @@ fn node_gt(a : ScoredNode, b : ScoredNode) -> Bool {
 }
 
 ///|
-fn MinHeap::push(self : MinHeap, node : ScoredNode) -> Unit {
+pub struct MinHeap {
+  priv items : Array[ScoredNode]
+}
+
+///|
+pub fn MinHeap::new() -> MinHeap {
+  { items: [], }
+}
+
+///|
+pub fn MinHeap::clear(self : MinHeap) -> Unit {
+  self.items.clear()
+}
+
+///|
+pub fn MinHeap::is_empty(self : MinHeap) -> Bool {
+  self.items.length() == 0
+}
+
+///|
+pub fn MinHeap::push(self : MinHeap, node : ScoredNode) -> Unit {
   self.items.push(node)
   let mut idx = self.items.length() - 1
   while idx > 0 {
@@ -66,7 +65,7 @@ fn MinHeap::push(self : MinHeap, node : ScoredNode) -> Unit {
 }
 
 ///|
-fn MinHeap::pop(self : MinHeap) -> ScoredNode {
+pub fn MinHeap::pop(self : MinHeap) -> ScoredNode {
   let top = self.items[0]
   let last_idx = self.items.length() - 1
   let last = self.items.unsafe_pop()
@@ -98,33 +97,37 @@ fn MinHeap::pop(self : MinHeap) -> ScoredNode {
 }
 
 ///|
-/// Binary max-heap ordered by descending `dist` (largest distance at root).
-priv struct MaxHeap {
-  items : Array[ScoredNode]
+pub struct MaxHeap {
+  priv items : Array[ScoredNode]
 }
 
 ///|
-fn MaxHeap::new() -> MaxHeap {
+pub fn MaxHeap::new() -> MaxHeap {
   { items: [], }
 }
 
 ///|
-fn MaxHeap::clear(self : MaxHeap) -> Unit {
+pub fn MaxHeap::clear(self : MaxHeap) -> Unit {
   self.items.clear()
 }
 
 ///|
-fn MaxHeap::length(self : MaxHeap) -> Int32 {
+pub fn MaxHeap::length(self : MaxHeap) -> Int32 {
   self.items.length()
 }
 
 ///|
-fn MaxHeap::peek(self : MaxHeap) -> ScoredNode {
+pub fn MaxHeap::peek(self : MaxHeap) -> ScoredNode {
   self.items[0]
 }
 
 ///|
-fn MaxHeap::push(self : MaxHeap, node : ScoredNode) -> Unit {
+pub fn MaxHeap::raw_items(self : MaxHeap) -> Array[ScoredNode] {
+  self.items
+}
+
+///|
+pub fn MaxHeap::push(self : MaxHeap, node : ScoredNode) -> Unit {
   self.items.push(node)
   let mut idx = self.items.length() - 1
   while idx > 0 {
@@ -141,7 +144,7 @@ fn MaxHeap::push(self : MaxHeap, node : ScoredNode) -> Unit {
 }
 
 ///|
-fn MaxHeap::pop(self : MaxHeap) -> ScoredNode {
+pub fn MaxHeap::pop(self : MaxHeap) -> ScoredNode {
   let top = self.items[0]
   let last_idx = self.items.length() - 1
   let last = self.items.unsafe_pop()
@@ -173,8 +176,7 @@ fn MaxHeap::pop(self : MaxHeap) -> ScoredNode {
 }
 
 ///|
-/// Drain heap into an ascending-distance sorted array.
-fn MaxHeap::into_sorted_asc(self : MaxHeap) -> Array[ScoredNode] {
+pub fn MaxHeap::into_sorted_asc(self : MaxHeap) -> Array[ScoredNode] {
   let n = self.items.length()
   let out = Array::make(n, { id: -1, dist: 0.0, })
   for i = n - 1; i >= 0; i = i - 1 {
@@ -184,7 +186,7 @@ fn MaxHeap::into_sorted_asc(self : MaxHeap) -> Array[ScoredNode] {
 }
 
 ///|
-/// Reusable per-query scratch workspace avoiding O(N) bitset clears and heap reallocations.
+/// Reusable per-query workspace; stamp counter avoids O(N) bitset clears between queries.
 pub struct SearchScratch {
   priv visited_stamp : FixedArray[Int32]
   priv mut cur_stamp : Int32
@@ -213,10 +215,10 @@ pub fn SearchScratch::capacity(self : SearchScratch) -> Int32 {
 }
 
 ///|
-/// Reset scratch state for a new query in O(1) amortized time.
 pub fn SearchScratch::reset(self : SearchScratch) -> Unit {
+  // Guard against signed Int32 wraparound so stale stamps never collide.
   if self.cur_stamp >= 2147483640 {
-    for i = 0; i < self.visited_stamp.length(); i = i + 1 {
+    for i in 0..<self.visited_stamp.length() {
       self.visited_stamp[i] = 0
     }
     self.cur_stamp = 1
@@ -230,17 +232,36 @@ pub fn SearchScratch::reset(self : SearchScratch) -> Unit {
 }
 
 ///|
-fn SearchScratch::is_visited(self : SearchScratch, id : Int32) -> Bool {
+pub fn SearchScratch::is_visited(self : SearchScratch, id : Int32) -> Bool {
   self.visited_stamp[id] == self.cur_stamp
 }
 
 ///|
-fn SearchScratch::mark_visited(self : SearchScratch, id : Int32) -> Unit {
+pub fn SearchScratch::mark_visited(self : SearchScratch, id : Int32) -> Unit {
   self.visited_stamp[id] = self.cur_stamp
 }
 
 ///|
-/// Return the number of distance computations performed in the last query.
+pub fn SearchScratch::cand(self : SearchScratch) -> MinHeap {
+  self.cand
+}
+
+///|
+pub fn SearchScratch::res(self : SearchScratch) -> MaxHeap {
+  self.res
+}
+
+///|
+pub fn SearchScratch::topk(self : SearchScratch) -> MaxHeap {
+  self.topk
+}
+
+///|
+pub fn SearchScratch::add_ndc(self : SearchScratch, delta : Int32) -> Unit {
+  self.ndc = self.ndc + delta
+}
+
+///|
 pub fn SearchScratch::last_ndc(self : SearchScratch) -> Int32 {
   self.ndc
 }

@@ -1,11 +1,7 @@
 import {
-  "moonbitlang/core/encoding/utf8",
+  "duobei/pounce/src/bench",
+  "duobei/pounce/src/dist",
+  "duobei/pounce/src/graph",
+  "duobei/pounce/src/heap",
+  "duobei/pounce/src/tiger",
 }
-
-options(
-  "native-stub": [ "pounce_stub.c" ],
-  targets: {
-    "simd_native.mbt": [ "native" ],
-    "simd_fallback.mbt": [ "wasm", "wasm-gc", "js" ],
-  },
-)

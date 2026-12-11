@@ -1,0 +1,80 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "duobei/pounce/src/dist"
+
+import {
+  "duobei/pounce/src/heap",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn checked_mul_i32(Int32, Int32, String) -> Int32 raise PounceError
+
+pub fn is_finite_double(Double) -> Bool
+
+pub fn metric_to_tag(Metric) -> Int32
+
+pub fn monotonic_now_ns() -> Int64
+
+pub fn native_read_bytes(String) -> Bytes raise PounceError
+
+pub fn native_read_vecs_bytes(String, Int32) -> Bytes raise PounceError
+
+pub fn native_write_bytes(String, Bytes) -> Unit raise PounceError
+
+pub fn normalize_slice_inplace(FixedArray[Float], Int32, Int32) -> Unit
+
+pub fn prepare_query(Array[Float], Int32, Metric) -> FixedArray[Float] raise PounceError
+
+pub fn simd_backend_name() -> String
+
+pub fn simd_dot(FixedArray[Float], Int32, FixedArray[Float], Int32, Int32) -> Double
+
+pub fn simd_l2_sq(FixedArray[Float], Int32, FixedArray[Float], Int32, Int32) -> Double
+
+pub fn tag_to_metric(Int32) -> Metric raise PounceError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror PounceError {
+  InvalidDimension(String)
+  InvalidLength(String)
+  MetricMismatch(String)
+  InvalidId(String)
+  InvalidParam(String)
+  NonFiniteValue(String)
+  ScratchTooSmall(String)
+  InvalidFormat(String)
+  IoError(String)
+}
+pub impl Show for PounceError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Metric {
+  L2Sq
+  Dot
+  Cosine
+}
+
+pub struct VectorStore {
+  // private fields
+}
+pub fn VectorStore::concat(Self, Self) -> Self raise PounceError
+pub fn VectorStore::copy_row(Self, Int32) -> Array[Float] raise PounceError
+pub fn VectorStore::copy_row_fixed(Self, Int32) -> FixedArray[Float]
+pub fn VectorStore::dim(Self) -> Int32
+pub fn VectorStore::dist_between(Self, Int32, Int32) -> Double raise PounceError
+pub fn VectorStore::dist_between_unchecked(Self, Int32, Int32) -> Double
+pub fn VectorStore::dist_to_prepared(Self, Int32, FixedArray[Float]) -> Double
+pub fn VectorStore::exact_top_k(Self, Array[Float], Int32) -> Array[@heap.ScoredNode] raise PounceError
+pub fn VectorStore::exact_top_k_batch(Self, Self, Int32, threads? : Int32) -> Array[Array[@heap.ScoredNode]] raise PounceError
+pub fn VectorStore::from_flat(Int32, Int32, Metric, Array[Float]) -> Self raise PounceError
+pub fn VectorStore::from_rows(Metric, Array[Array[Float]]) -> Self raise PounceError
+pub fn VectorStore::from_validated_fixed(Int32, Int32, Metric, FixedArray[Float]) -> Self raise PounceError
+pub fn VectorStore::len(Self) -> Int32
+pub fn VectorStore::metric(Self) -> Metric
+pub fn VectorStore::raw_data(Self) -> FixedArray[Float]
+
+// Type aliases
+
+// Traits

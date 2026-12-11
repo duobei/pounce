@@ -1,0 +1,40 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "duobei/pounce/src/bench"
+
+import {
+  "duobei/pounce/src/dist",
+  "duobei/pounce/src/heap",
+}
+
+// Values
+pub fn encode_fvecs(@dist.VectorStore) -> Bytes
+
+pub fn encode_ivecs(Array[Array[Int32]]) -> Bytes
+
+pub fn generate_synthetic_ood(Int32, Int32, Int32, Int32, Int32, UInt64) -> (@dist.VectorStore, @dist.VectorStore, Array[Array[Float]]) raise @dist.PounceError
+
+pub fn load_fvecs(String, @dist.Metric, max_vecs? : Int32) -> @dist.VectorStore raise @dist.PounceError
+
+pub fn load_ivecs(String, max_vecs? : Int32) -> Array[Array[Int32]] raise @dist.PounceError
+
+pub fn parse_fvecs(Bytes, @dist.Metric, max_vecs? : Int32) -> @dist.VectorStore raise @dist.PounceError
+
+pub fn parse_ivecs(Bytes, max_vecs? : Int32) -> Array[Array[Int32]] raise @dist.PounceError
+
+pub fn rderr_at_k(Array[@heap.ScoredNode], Array[@heap.ScoredNode], Int32) -> Double
+
+pub fn recall_at_k(Array[@heap.ScoredNode], Array[Int32], Int32) -> Double
+
+// Errors
+
+// Types and methods
+pub struct Rng {
+  // private fields
+}
+pub fn Rng::new(UInt64) -> Self
+pub fn Rng::next_u64(Self) -> UInt64
+pub fn Rng::next_unit_float(Self) -> Float
+
+// Type aliases
+
+// Traits

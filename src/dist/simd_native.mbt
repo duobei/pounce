@@ -60,7 +60,6 @@ extern "c" fn pounce_exact_top_k_batch_f32(
 ) -> Int32 = "pounce_exact_top_k_batch_f32"
 
 ///|
-/// Return the name of the active distance kernel backend (`"neon"`, `"avx2"`, or `"scalar-c"`).
 pub fn simd_backend_name() -> String {
   match pounce_simd_backend_id() {
     1 => "neon"
@@ -70,13 +69,12 @@ pub fn simd_backend_name() -> String {
 }
 
 ///|
-/// Return current monotonic timestamp in nanoseconds (for QPS / latency benchmarking).
 pub fn monotonic_now_ns() -> Int64 {
   pounce_now_ns()
 }
 
 ///|
-fn simd_l2_sq(
+pub fn simd_l2_sq(
   a : FixedArray[Float],
   off_a : Int32,
   b : FixedArray[Float],
@@ -87,7 +85,7 @@ fn simd_l2_sq(
 }
 
 ///|
-fn simd_dot(
+pub fn simd_dot(
   a : FixedArray[Float],
   off_a : Int32,
   b : FixedArray[Float],
@@ -98,7 +96,10 @@ fn simd_dot(
 }
 
 ///|
-fn native_write_bytes(path : String, data : Bytes) -> Unit raise PounceError {
+pub fn native_write_bytes(
+  path : String,
+  data : Bytes,
+) -> Unit raise PounceError {
   let path_bytes = @utf8.encode(path)
   let rc = pounce_write_file(path_bytes, data, data.length())
   if rc != 0 {
@@ -107,7 +108,7 @@ fn native_write_bytes(path : String, data : Bytes) -> Unit raise PounceError {
 }
 
 ///|
-fn native_read_bytes(path : String) -> Bytes raise PounceError {
+pub fn native_read_bytes(path : String) -> Bytes raise PounceError {
   let path_bytes = @utf8.encode(path)
   let status : Ref[Int32] = { val: -1, }
   let bytes = pounce_read_file(path_bytes, status)
@@ -118,7 +119,7 @@ fn native_read_bytes(path : String) -> Bytes raise PounceError {
 }
 
 ///|
-fn native_read_vecs_bytes(
+pub fn native_read_vecs_bytes(
   path : String,
   max_vecs : Int32,
 ) -> Bytes raise PounceError {

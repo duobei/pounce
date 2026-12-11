@@ -1,0 +1,7 @@
+import {
+  "duobei/pounce/src/bench",
+  "duobei/pounce/src/dist",
+  "duobei/pounce/src/tiger",
+}
+
+pkgtype(kind: "executable")

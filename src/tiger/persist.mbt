@@ -1,5 +1,4 @@
 ///|
-/// Binary serialization magic bytes ("PNC1"), version, and safety limits for TigerIndex persistence.
 const PNC_MAGIC_0 : Byte = b'P'
 
 ///|
@@ -21,11 +20,10 @@ const PNC_VERSION_V2 : UInt32 = 2U
 const PNC_HEADER_LEN : Int32 = 24
 
 ///|
-/// Hard upper bound on serialized graph degree budget (guards against sparse-degree OOM DoS).
+/// Cap serialized degree budgets to prevent sparse-degree OOM amplification from tiny blobs.
 const PNC_MAX_DEGREE : Int32 = 65536
 
 ///|
-/// FNV-1a 64-bit checksum over `bytes[start..end)`.
 fn fnv1a_64_range(bytes : Bytes, start : Int32, end : Int32) -> UInt64 {
   let mut h : UInt64 = 0xcbf29ce484222325UL
   for i in start..<end {
@@ -121,7 +119,10 @@ fn BinReader::remaining(self : BinReader) -> Int32 {
 }
 
 ///|
-fn BinReader::ensure(self : BinReader, need : Int32) -> Unit raise PounceError {
+fn BinReader::ensure(
+  self : BinReader,
+  need : Int32,
+) -> Unit raise @dist.PounceError {
   if need < 0 || self.remaining() < need {
     raise InvalidFormat(
       "unexpected EOF at offset \{self.pos}: need \{need} bytes, remaining \{self.remaining()}",
@@ -130,7 +131,7 @@ fn BinReader::ensure(self : BinReader, need : Int32) -> Unit raise PounceError {
 }
 
 ///|
-fn BinReader::read_u32_le(self : BinReader) -> UInt32 raise PounceError {
+fn BinReader::read_u32_le(self : BinReader) -> UInt32 raise @dist.PounceError {
   self.ensure(4)
   let b0 = self.bytes[self.pos].to_uint()
   let b1 = self.bytes[self.pos + 1].to_uint()
@@ -141,66 +142,31 @@ fn BinReader::read_u32_le(self : BinReader) -> UInt32 raise PounceError {
 }
 
 ///|
-fn BinReader::read_i32_le(self : BinReader) -> Int32 raise PounceError {
+fn BinReader::read_i32_le(self : BinReader) -> Int32 raise @dist.PounceError {
   self.read_u32_le().reinterpret_as_int()
 }
 
 ///|
-fn BinReader::read_u64_le(self : BinReader) -> UInt64 raise PounceError {
+fn BinReader::read_u64_le(self : BinReader) -> UInt64 raise @dist.PounceError {
   let lo = self.read_u32_le().to_uint64()
   let hi = self.read_u32_le().to_uint64()
   lo | (hi << 32)
 }
 
 ///|
-fn BinReader::read_f32_le(self : BinReader) -> Float raise PounceError {
+fn BinReader::read_f32_le(self : BinReader) -> Float raise @dist.PounceError {
   Float::reinterpret_from_uint(self.read_u32_le())
 }
 
 ///|
-fn BinReader::read_f64_le(self : BinReader) -> Double raise PounceError {
+fn BinReader::read_f64_le(self : BinReader) -> Double raise @dist.PounceError {
   self.read_u64_le().reinterpret_as_double()
 }
 
 ///|
-fn metric_to_tag(metric : Metric) -> Int32 {
-  match metric {
-    L2Sq => 0
-    Dot => 1
-    Cosine => 2
-  }
-}
-
-///|
-fn tag_to_metric(tag : Int32) -> Metric raise PounceError {
-  match tag {
-    0 => L2Sq
-    1 => Dot
-    2 => Cosine
-    _ => raise InvalidFormat("unknown metric tag \{tag}")
-  }
-}
-
-///|
-fn checked_mul_i32(
-  a : Int32,
-  b : Int32,
-  label : String,
-) -> Int32 raise PounceError {
-  if a < 0 || b < 0 {
-    raise InvalidFormat("\{label}: negative dimension (\{a}, \{b})")
-  }
-  let prod = a.to_int64() * b.to_int64()
-  if prod > 0x7FFFFFFFL {
-    raise InvalidFormat("\{label}: size overflow (\{a} * \{b})")
-  }
-  prod.to_int()
-}
-
-///|
-fn estimate_graph_bytes(g : AugmentedGraph) -> Int64 {
-  let n = g.store.len().to_int64()
-  let d = g.store.dim().to_int64()
+fn estimate_graph_bytes(g : @graph.AugmentedGraph) -> Int64 {
+  let n = g.num_nodes().to_int64()
+  let d = g.store().dim().to_int64()
   let vec_bytes = 12L + n * d * 4L
   let base_bytes = n * 4L + g.total_base_edges().to_int64() * 4L
   let add_bytes = n * 4L + g.total_added_edges().to_int64() * 8L
@@ -208,31 +174,32 @@ fn estimate_graph_bytes(g : AugmentedGraph) -> Int64 {
 }
 
 ///|
-fn write_store(w : BinWriter, store : VectorStore) -> Unit {
-  w.write_i32_le(metric_to_tag(store.metric))
-  w.write_i32_le(store.n)
-  w.write_i32_le(store.dim)
-  let total = store.n * store.dim
+fn write_store(w : BinWriter, store : @dist.VectorStore) -> Unit {
+  w.write_i32_le(@dist.metric_to_tag(store.metric()))
+  w.write_i32_le(store.len())
+  w.write_i32_le(store.dim())
+  let data = store.raw_data()
+  let total = store.len() * store.dim()
   for i in 0..<total {
-    w.write_f32_le(store.data[i])
+    w.write_f32_le(data[i])
   }
 }
 
 ///|
-fn read_store(r : BinReader) -> VectorStore raise PounceError {
-  let metric = tag_to_metric(r.read_i32_le())
+fn read_store(r : BinReader) -> @dist.VectorStore raise @dist.PounceError {
+  let metric = @dist.tag_to_metric(r.read_i32_le())
   let n = r.read_i32_le()
   let dim = r.read_i32_le()
   if n < 0 || dim < 0 || (n > 0 && dim == 0) {
     raise InvalidFormat("invalid vector store shape: n=\{n}, dim=\{dim}")
   }
-  let total = checked_mul_i32(n, dim, "vector store")
-  let byte_need = checked_mul_i32(total, 4, "vector store bytes")
+  let total = @dist.checked_mul_i32(n, dim, "vector store")
+  let byte_need = @dist.checked_mul_i32(total, 4, "vector store bytes")
   r.ensure(byte_need)
   let data = FixedArray::make(total, Float::from_double(0.0))
   for i in 0..<total {
     let v = r.read_f32_le()
-    if !is_finite_double(v.to_double()) {
+    if !@dist.is_finite_double(v.to_double()) {
       raise NonFiniteValue("non-finite float in serialized store at index \{i}")
     }
     data[i] = v
@@ -252,37 +219,35 @@ fn read_store(r : BinReader) -> VectorStore raise PounceError {
       }
     }
   }
-  { n, dim, metric, data, }
+  @dist.VectorStore::from_validated_fixed(n, dim, metric, data)
 }
 
 ///|
-fn write_graph(w : BinWriter, g : AugmentedGraph) -> Unit {
-  write_store(w, g.store)
-  w.write_i32_le(g.m_base)
-  w.write_i32_le(g.m_add)
-  w.write_i32_le(g.ep)
-  let n = g.store.len()
+fn write_graph(w : BinWriter, g : @graph.AugmentedGraph) -> Unit {
+  write_store(w, g.store())
+  w.write_i32_le(g.m_base())
+  w.write_i32_le(g.m_add())
+  w.write_i32_le(g.entry_point())
+  let n = g.num_nodes()
   for u in 0..<n {
-    let deg = g.base_deg[u]
+    let deg = g.base_deg_of(u)
     w.write_i32_le(deg)
-    let off = u * g.m_base
     for i in 0..<deg {
-      w.write_i32_le(g.base_edges[off + i])
+      w.write_i32_le(g.base_edge_at(u, i))
     }
   }
   for u in 0..<n {
-    let deg = g.add_deg[u]
+    let deg = g.add_deg_of(u)
     w.write_i32_le(deg)
-    let off = u * g.m_add
     for i in 0..<deg {
-      w.write_i32_le(g.add_edges[off + i])
-      w.write_i32_le(g.add_batch[off + i])
+      w.write_i32_le(g.add_edge_at(u, i))
+      w.write_i32_le(g.add_batch_at(u, i))
     }
   }
 }
 
 ///|
-fn read_graph(r : BinReader) -> AugmentedGraph raise PounceError {
+fn read_graph(r : BinReader) -> @graph.AugmentedGraph raise @dist.PounceError {
   let store = read_store(r)
   let n = store.len()
   let m_base = r.read_i32_le()
@@ -299,11 +264,10 @@ fn read_graph(r : BinReader) -> AugmentedGraph raise PounceError {
   if (n > 0 && (ep < 0 || ep >= n)) || (n == 0 && ep != 0) {
     raise InvalidFormat("invalid entry point ep=\{ep} for n=\{n}")
   }
-  // Verify minimum mandatory degree-header bytes (2 * n * 4) BEFORE allocating flat arrays.
-  let min_deg_bytes = checked_mul_i32(n, 8, "graph degree headers")
-  r.ensure(min_deg_bytes)
-  let base_slots = checked_mul_i32(n, m_base, "base_edges")
-  let add_slots = checked_mul_i32(n, m_add, "add_edges")
+  // Ensure mandatory 2*n degree headers exist before allocating flat edge arrays.
+  r.ensure(@dist.checked_mul_i32(n, 8, "graph degree headers"))
+  let base_slots = @dist.checked_mul_i32(n, m_base, "base_edges")
+  let add_slots = @dist.checked_mul_i32(n, m_add, "add_edges")
   let base_edges = FixedArray::make(base_slots, -1)
   let base_deg = FixedArray::make(n, 0)
   let add_edges = FixedArray::make(add_slots, -1)
@@ -315,7 +279,7 @@ fn read_graph(r : BinReader) -> AugmentedGraph raise PounceError {
     if deg < 0 || deg > m_base {
       raise InvalidFormat("invalid base_deg[\{u}]=\{deg} (m_base=\{m_base})")
     }
-    r.ensure(checked_mul_i32(deg, 4, "base edge list"))
+    r.ensure(@dist.checked_mul_i32(deg, 4, "base edge list"))
     base_deg[u] = deg
     let off = u * m_base
     for i in 0..<deg {
@@ -339,7 +303,7 @@ fn read_graph(r : BinReader) -> AugmentedGraph raise PounceError {
     if deg < 0 || deg > m_add {
       raise InvalidFormat("invalid add_deg[\{u}]=\{deg} (m_add=\{m_add})")
     }
-    r.ensure(checked_mul_i32(deg, 8, "added edge list"))
+    r.ensure(@dist.checked_mul_i32(deg, 8, "added edge list"))
     add_deg[u] = deg
     let off = u * m_add
     for i in 0..<deg {
@@ -363,23 +327,14 @@ fn read_graph(r : BinReader) -> AugmentedGraph raise PounceError {
     }
   }
 
-  {
-    store,
-    m_base,
-    m_add,
-    base_edges,
-    base_deg,
-    add_edges,
-    add_deg,
-    add_batch,
-    ep,
-  }
+  @graph.AugmentedGraph::from_validated_parts(
+    store, m_base, m_add, base_edges, base_deg, add_edges, add_deg, add_batch, ep,
+  )
 }
 
 ///|
-/// Serialize a `TigerIndex` into a self-verifying little-endian `PNC` v2 binary blob
-/// (including persistent `next_batch_id` and `p`/`g` edge utility statistics for incremental ingestion).
-pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
+/// Serialize as PNC v2 in a single buffer, patching payload length and FNV-1a checksum in place.
+pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise @dist.PounceError {
   let stats_keys : Array[Int64] = Array(capacity=self.edge_stats.length())
   self.edge_stats.each(fn(k, _v) { stats_keys.push(k) })
   stats_keys.sort_by(fn(a, b) { if a < b { -1 } else if a > b { 1 } else { 0 } })
@@ -395,7 +350,6 @@ pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
     raise InvalidLength("serialized TigerIndex exceeds 2 GiB limit (\{est} B)")
   }
 
-  // Write 24-byte header placeholder + payload in a single buffer, then patch len & checksum.
   let out = BinWriter::new(capacity=est.to_int())
   out.buf.push(PNC_MAGIC_0)
   out.buf.push(PNC_MAGIC_1)
@@ -403,10 +357,9 @@ pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
   out.buf.push(PNC_MAGIC_3)
   out.write_u32_le(PNC_VERSION_V2)
   out.write_u32_le(0U)
-  out.write_u32_le(0U) // payload_len placeholder at offset 12
-  out.write_u64_le(0UL) // checksum placeholder at offset 16
+  out.write_u32_le(0U)
+  out.write_u64_le(0UL)
 
-  // TigerConfig
   out.write_i32_le(self.config.ef_sim)
   out.write_i32_le(self.config.batch_size)
   out.write_i32_le(self.config.m_hist)
@@ -416,11 +369,9 @@ pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
   out.write_f64_le(self.config.beta)
   out.write_f64_le(self.config.eta)
 
-  // Augmented base graph G+ and auxiliary historical query graph G_H
   write_graph(out, self.graph)
   write_graph(out, self.hist_graph)
 
-  // Historical ground-truth neighbor lists NN_k(h)
   out.write_i32_le(self.hist_gt.length())
   for row in self.hist_gt {
     out.write_i32_le(row.length())
@@ -429,7 +380,6 @@ pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
     }
   }
 
-  // v2 incremental state: next_batch_id + deterministic sorted edge_stats (u, x, p, g)
   out.write_i32_le(self.next_batch_id)
   out.write_i32_le(stats_keys.length())
   for key in stats_keys {
@@ -449,8 +399,10 @@ pub fn TigerIndex::to_bytes(self : TigerIndex) -> Bytes raise PounceError {
 }
 
 ///|
-/// Deserialize and strictly validate a `TigerIndex` from a `PNC` v1 or v2 binary blob.
-pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
+/// Deserialize and strictly validate a PNC v1 or v2 index blob.
+pub fn TigerIndex::from_bytes(
+  bytes : Bytes,
+) -> TigerIndex raise @dist.PounceError {
   if bytes.length() < PNC_HEADER_LEN {
     raise InvalidFormat(
       "buffer too short for PNC1 header: \{bytes.length()} < \{PNC_HEADER_LEN}",
@@ -486,7 +438,6 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
     raise InvalidFormat("PNC1 checksum mismatch (corrupted index data)")
   }
 
-  // TigerConfig
   let ef_sim = r.read_i32_le()
   let batch_size = r.read_i32_le()
   let m_hist = r.read_i32_le()
@@ -506,9 +457,9 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
       "invalid TigerConfig integer parameter in serialized index",
     )
   }
-  if !is_finite_double(beta) ||
+  if !@dist.is_finite_double(beta) ||
     beta < 0.0 ||
-    !is_finite_double(eta) ||
+    !@dist.is_finite_double(eta) ||
     eta < 0.0 {
     raise InvalidParam("invalid TigerConfig beta/eta in serialized index")
   }
@@ -527,7 +478,7 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
   let hist_graph = read_graph(r)
   let n_base = graph.num_nodes()
   let n_hist = hist_graph.num_nodes()
-  if hist_graph.store.metric() != graph.store.metric() {
+  if hist_graph.store().metric() != graph.store().metric() {
     raise MetricMismatch("serialized hist_graph metric != base graph metric")
   }
   if n_base == 0 && n_hist > 0 {
@@ -535,14 +486,14 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
       "serialized hist_graph non-empty while base graph is empty",
     )
   }
-  if n_hist > 0 && n_base > 0 && hist_graph.store.dim() != graph.store.dim() {
+  if n_hist > 0 && n_base > 0 && hist_graph.store().dim() != graph.store().dim() {
     raise InvalidDimension(
-      "serialized hist_graph dim \{hist_graph.store.dim()} != base graph dim \{graph.store.dim()}",
+      "serialized hist_graph dim \{hist_graph.store().dim()} != base graph dim \{graph.store().dim()}",
     )
   }
-  if hist_graph.m_base != config.m_hist || hist_graph.m_add != 0 {
+  if hist_graph.m_base() != config.m_hist || hist_graph.m_add() != 0 {
     raise InvalidFormat(
-      "serialized hist_graph degree budgets (m_base=\{hist_graph.m_base}, m_add=\{hist_graph.m_add}) inconsistent with config.m_hist=\{config.m_hist}",
+      "serialized hist_graph degree budgets (m_base=\{hist_graph.m_base()}, m_add=\{hist_graph.m_add()}) inconsistent with config.m_hist=\{config.m_hist}",
     )
   }
 
@@ -558,7 +509,7 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
     if row_len < 0 {
       raise InvalidFormat("negative hist_gt row length \{row_len} at \{h}")
     }
-    r.ensure(checked_mul_i32(row_len, 4, "hist_gt row"))
+    r.ensure(@dist.checked_mul_i32(row_len, 4, "hist_gt row"))
     let row : Array[Int32] = Array(capacity=row_len)
     let seen : Map[Int32, Bool] = Map([])
     for _i in 0..<row_len {
@@ -577,13 +528,11 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
     hist_gt.push(row)
   }
 
-  // Compute maximum batch stamp present in added edges for monotonic batch validation.
   let mut max_add_batch = 0
   for u in 0..<n_base {
-    let adeg = graph.add_deg[u]
-    let aoff = u * graph.m_add
+    let adeg = graph.add_deg_of(u)
     for i in 0..<adeg {
-      let b = graph.add_batch[aoff + i]
+      let b = graph.add_batch_at(u, i)
       if b > max_add_batch {
         max_add_batch = b
       }
@@ -608,7 +557,7 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
     if stats_len < 0 {
       raise InvalidFormat("negative edge_stats length \{stats_len}")
     }
-    r.ensure(checked_mul_i32(stats_len, 16, "edge_stats"))
+    r.ensure(@dist.checked_mul_i32(stats_len, 16, "edge_stats"))
     for _i in 0..<stats_len {
       let u = r.read_i32_le()
       let x = r.read_i32_le()
@@ -640,17 +589,14 @@ pub fn TigerIndex::from_bytes(bytes : Bytes) -> TigerIndex raise PounceError {
 }
 
 ///|
-/// Save a `TigerIndex` to a binary `PNC1` file on disk (native target).
 pub fn TigerIndex::save(
   self : TigerIndex,
   path : String,
-) -> Unit raise PounceError {
-  native_write_bytes(path, self.to_bytes())
+) -> Unit raise @dist.PounceError {
+  @dist.native_write_bytes(path, self.to_bytes())
 }
 
 ///|
-/// Load a `TigerIndex` from a binary `PNC1` file on disk (native target).
-pub fn TigerIndex::load(path : String) -> TigerIndex raise PounceError {
-  let bytes = native_read_bytes(path)
-  TigerIndex::from_bytes(bytes)
+pub fn TigerIndex::load(path : String) -> TigerIndex raise @dist.PounceError {
+  TigerIndex::from_bytes(@dist.native_read_bytes(path))
 }
