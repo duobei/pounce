@@ -281,14 +281,16 @@ test "tiger index binary persistence round-trip and disk save/load" {
     }
   }
 
-  // Native file save/load round-trip
-  let path = "/tmp/pounce_phase2_test.pnc1"
-  idx.save(path)
-  let from_disk = @pounce.TigerIndex::load(path)
-  assert_eq(
-    from_disk.graph().total_added_edges(),
-    idx.graph().total_added_edges(),
-  )
+  // Native file save/load round-trip (uses _build/ so it works on Linux, macOS, and Windows)
+  if @pounce.simd_backend_name() != "moonbit" {
+    let path = "_build/pounce_test_persist.pnc2"
+    idx.save(path)
+    let from_disk = @pounce.TigerIndex::load(path)
+    assert_eq(
+      from_disk.graph().total_added_edges(),
+      idx.graph().total_added_edges(),
+    )
+  }
 }
 
 ///|

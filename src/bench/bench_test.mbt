@@ -1,11 +1,14 @@
 ///|
 test "native streaming load_fvecs and load_ivecs honor max_vecs on disk" {
+  if @dist.simd_backend_name() == "moonbit" {
+    return
+  }
   let store = @dist.VectorStore::from_rows(L2Sq, [
     [Float::from_double(1.0), Float::from_double(2.0)],
     [Float::from_double(3.0), Float::from_double(4.0)],
     [Float::from_double(5.0), Float::from_double(6.0)],
   ])
-  let fpath = "/tmp/pounce_bench_stream.fvecs"
+  let fpath = "_build/pounce_bench_stream.fvecs"
   @dist.native_write_bytes(fpath, @bench.encode_fvecs(store))
   let loaded_all = @bench.load_fvecs(fpath, L2Sq)
   assert_eq(loaded_all.len(), 3)
@@ -18,7 +21,7 @@ test "native streaming load_fvecs and load_ivecs honor max_vecs on disk" {
   assert_eq(loaded_zero.len(), 0)
 
   let gt : Array[Array[Int32]] = [[1, 2], [3, 4, 5], [6]]
-  let ipath = "/tmp/pounce_bench_stream.ivecs"
+  let ipath = "_build/pounce_bench_stream.ivecs"
   @dist.native_write_bytes(ipath, @bench.encode_ivecs(gt))
   let loaded_gt = @bench.load_ivecs(ipath, max_vecs=2)
   assert_eq(loaded_gt.length(), 2)
