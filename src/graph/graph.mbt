@@ -1,8 +1,7 @@
 ///|
-/// Proximity graph storing immutable base edges E (budget m_base)
-/// and TIGER augmented edges E+ (budget m_add, with batch timestamps).
+/// Immutable base edges E (budget m_base) plus TIGER augmented edges E+ (budget m_add, with batch stamps).
 pub struct AugmentedGraph {
-  priv store : VectorStore
+  priv store : @dist.VectorStore
   priv m_base : Int32
   priv m_add : Int32
   priv base_edges : FixedArray[Int32]
@@ -15,25 +14,68 @@ pub struct AugmentedGraph {
 
 ///|
 fn AugmentedGraph::new_empty(
-  store : VectorStore,
+  store : @dist.VectorStore,
   m_base : Int32,
   m_add : Int32,
-) -> AugmentedGraph raise PounceError {
+) -> AugmentedGraph raise @dist.PounceError {
   if m_base < 0 || m_add < 0 {
     raise InvalidParam("m_base (\{m_base}) and m_add (\{m_add}) must be >= 0")
   }
   let n = store.len()
+  let base_slots = @dist.checked_mul_i32(n, m_base, "base_edges")
+  let add_slots = @dist.checked_mul_i32(n, m_add, "add_edges")
   {
     store,
     m_base,
     m_add,
-    base_edges: FixedArray::make(n * m_base, -1),
+    base_edges: FixedArray::make(base_slots, -1),
     base_deg: FixedArray::make(n, 0),
-    add_edges: FixedArray::make(n * m_add, -1),
+    add_edges: FixedArray::make(add_slots, -1),
     add_deg: FixedArray::make(n, 0),
-    add_batch: FixedArray::make(n * m_add, 0),
+    add_batch: FixedArray::make(add_slots, 0),
     ep: 0,
   }
+}
+
+///|
+/// Construct from pre-validated flat arrays (used by binary deserialization).
+pub fn AugmentedGraph::from_validated_parts(
+  store : @dist.VectorStore,
+  m_base : Int32,
+  m_add : Int32,
+  base_edges : FixedArray[Int32],
+  base_deg : FixedArray[Int32],
+  add_edges : FixedArray[Int32],
+  add_deg : FixedArray[Int32],
+  add_batch : FixedArray[Int32],
+  ep : Int32,
+) -> AugmentedGraph {
+  {
+    store,
+    m_base,
+    m_add,
+    base_edges,
+    base_deg,
+    add_edges,
+    add_deg,
+    add_batch,
+    ep,
+  }
+}
+
+///|
+pub fn AugmentedGraph::store(self : AugmentedGraph) -> @dist.VectorStore {
+  self.store
+}
+
+///|
+pub fn AugmentedGraph::m_base(self : AugmentedGraph) -> Int32 {
+  self.m_base
+}
+
+///|
+pub fn AugmentedGraph::m_add(self : AugmentedGraph) -> Int32 {
+  self.m_add
 }
 
 ///|
@@ -47,10 +89,74 @@ pub fn AugmentedGraph::entry_point(self : AugmentedGraph) -> Int32 {
 }
 
 ///|
+pub fn AugmentedGraph::base_deg_of(self : AugmentedGraph, u : Int32) -> Int32 {
+  self.base_deg[u]
+}
+
+///|
+pub fn AugmentedGraph::base_edge_at(
+  self : AugmentedGraph,
+  u : Int32,
+  idx : Int32,
+) -> Int32 {
+  self.base_edges[u * self.m_base + idx]
+}
+
+///|
+pub fn AugmentedGraph::add_deg_of(self : AugmentedGraph, u : Int32) -> Int32 {
+  self.add_deg[u]
+}
+
+///|
+pub fn AugmentedGraph::add_edge_at(
+  self : AugmentedGraph,
+  u : Int32,
+  idx : Int32,
+) -> Int32 {
+  self.add_edges[u * self.m_add + idx]
+}
+
+///|
+pub fn AugmentedGraph::add_batch_at(
+  self : AugmentedGraph,
+  u : Int32,
+  idx : Int32,
+) -> Int32 {
+  self.add_batch[u * self.m_add + idx]
+}
+
+///|
+pub fn AugmentedGraph::append_added_edge(
+  self : AugmentedGraph,
+  u : Int32,
+  dst : Int32,
+  batch : Int32,
+) -> Unit {
+  let deg = self.add_deg[u]
+  let off = u * self.m_add
+  self.add_edges[off + deg] = dst
+  self.add_batch[off + deg] = batch
+  self.add_deg[u] = deg + 1
+}
+
+///|
+pub fn AugmentedGraph::replace_added_edge(
+  self : AugmentedGraph,
+  u : Int32,
+  slot : Int32,
+  dst : Int32,
+  batch : Int32,
+) -> Unit {
+  let off = u * self.m_add
+  self.add_edges[off + slot] = dst
+  self.add_batch[off + slot] = batch
+}
+
+///|
 pub fn AugmentedGraph::total_base_edges(self : AugmentedGraph) -> Int32 {
   let mut sum = 0
-  for i = 0; i < self.base_deg.length(); i = i + 1 {
-    sum = sum + self.base_deg[i]
+  for d in self.base_deg {
+    sum = sum + d
   }
   sum
 }
@@ -58,21 +164,21 @@ pub fn AugmentedGraph::total_base_edges(self : AugmentedGraph) -> Int32 {
 ///|
 pub fn AugmentedGraph::total_added_edges(self : AugmentedGraph) -> Int32 {
   let mut sum = 0
-  for i = 0; i < self.add_deg.length(); i = i + 1 {
-    sum = sum + self.add_deg[i]
+  for d in self.add_deg {
+    sum = sum + d
   }
   sum
 }
 
 ///|
-fn AugmentedGraph::has_base_edge(
+pub fn AugmentedGraph::has_base_edge(
   self : AugmentedGraph,
   u : Int32,
   v : Int32,
 ) -> Bool {
   let deg = self.base_deg[u]
   let off = u * self.m_base
-  for i = 0; i < deg; i = i + 1 {
+  for i in 0..<deg {
     if self.base_edges[off + i] == v {
       return true
     }
@@ -81,14 +187,14 @@ fn AugmentedGraph::has_base_edge(
 }
 
 ///|
-fn AugmentedGraph::has_added_edge(
+pub fn AugmentedGraph::has_added_edge(
   self : AugmentedGraph,
   u : Int32,
   v : Int32,
 ) -> Bool {
   let deg = self.add_deg[u]
   let off = u * self.m_add
-  for i = 0; i < deg; i = i + 1 {
+  for i in 0..<deg {
     if self.add_edges[off + i] == v {
       return true
     }
@@ -97,7 +203,7 @@ fn AugmentedGraph::has_added_edge(
 }
 
 ///|
-fn AugmentedGraph::has_any_edge(
+pub fn AugmentedGraph::has_any_edge(
   self : AugmentedGraph,
   u : Int32,
   v : Int32,
@@ -106,28 +212,26 @@ fn AugmentedGraph::has_any_edge(
 }
 
 ///|
-/// HNSW diversity pruning heuristic: keep candidate `c` only if it is closer to `u`
-/// than to any already-selected neighbor `w`, filling remaining slots with closest discarded.
+/// HNSW diversity pruning keeps spatially diverse neighbors first to prevent hub collapse on clustered data.
 fn select_neighbors_heuristic(
-  store : VectorStore,
+  store : @dist.VectorStore,
   u : Int32,
-  candidates : Array[ScoredNode],
+  candidates : Array[@heap.ScoredNode],
   max_deg : Int32,
 ) -> Array[Int32] {
   if max_deg <= 0 {
     return []
   }
-  candidates.sort_by(cmp_scored_asc)
+  candidates.sort_by(@heap.cmp_scored_asc)
   let selected : Array[Int32] = []
   let discarded : Array[Int32] = []
-  for i = 0; i < candidates.length(); i = i + 1 {
-    let c = candidates[i]
+  for c in candidates {
     if c.id == u {
       continue
     }
     let mut dup = false
-    for j = 0; j < selected.length(); j = j + 1 {
-      if selected[j] == c.id {
+    for w in selected {
+      if w == c.id {
         dup = true
         break
       }
@@ -136,8 +240,7 @@ fn select_neighbors_heuristic(
       continue
     }
     let mut occluded = false
-    for j = 0; j < selected.length(); j = j + 1 {
-      let w = selected[j]
+    for w in selected {
       if store.dist_between_unchecked(c.id, w) < c.dist {
         occluded = true
         break
@@ -152,8 +255,11 @@ fn select_neighbors_heuristic(
       discarded.push(c.id)
     }
   }
-  for i = 0; i < discarded.length() && selected.length() < max_deg; i = i + 1 {
-    selected.push(discarded[i])
+  for id in discarded {
+    if selected.length() >= max_deg {
+      break
+    }
+    selected.push(id)
   }
   selected
 }
@@ -170,20 +276,19 @@ fn AugmentedGraph::set_base_neighbors(
   } else {
     self.m_base
   }
-  for i = 0; i < limit; i = i + 1 {
+  for i in 0..<limit {
     self.base_edges[off + i] = neighbors[i]
   }
   self.base_deg[u] = limit
 }
 
 ///|
-/// Build base proximity graph G_0 (HNSW bottom-layer style) incrementally over `store`.
 pub fn AugmentedGraph::build_base(
-  store : VectorStore,
+  store : @dist.VectorStore,
   m_base : Int32,
   m_add : Int32,
   ef_con : Int32,
-) -> AugmentedGraph raise PounceError {
+) -> AugmentedGraph raise @dist.PounceError {
   let g = AugmentedGraph::new_empty(store, m_base, m_add)
   let n = store.len()
   if n <= 1 || m_base == 0 {
@@ -195,18 +300,17 @@ pub fn AugmentedGraph::build_base(
 }
 
 ///|
-/// Link newly appended nodes `[start_id, end_id)` into the base graph using HNSW diversity pruning.
 fn AugmentedGraph::link_node_range(
   self : AugmentedGraph,
   start_id : Int32,
   end_id : Int32,
   eff_con : Int32,
-) -> Unit raise PounceError {
+) -> Unit raise @dist.PounceError {
   let n = self.store.len()
   if start_id >= end_id || self.m_base == 0 {
     return
   }
-  let scratch = SearchScratch::new(n)
+  let scratch = @heap.SearchScratch::new(n)
   let m_base = self.m_base
   for u in start_id..<end_id {
     let q_u = self.store.copy_row_fixed(u)
@@ -223,7 +327,7 @@ fn AugmentedGraph::link_node_range(
         self.base_edges[off_v + deg_v] = u
         self.base_deg[v] = deg_v + 1
       } else {
-        let pool : Array[ScoredNode] = Array(capacity=deg_v + 1)
+        let pool : Array[@heap.ScoredNode] = Array(capacity=deg_v + 1)
         for j in 0..<deg_v {
           let nb = self.base_edges[off_v + j]
           pool.push({ id: nb, dist: self.store.dist_between_unchecked(v, nb), })
@@ -237,12 +341,11 @@ fn AugmentedGraph::link_node_range(
 }
 
 ///|
-/// Incrementally insert new vectors into this graph, preserving all existing base E and added E+ edges.
 pub fn AugmentedGraph::insert_nodes(
   self : AugmentedGraph,
-  new_vecs : VectorStore,
+  new_vecs : @dist.VectorStore,
   ef_con : Int32,
-) -> AugmentedGraph raise PounceError {
+) -> AugmentedGraph raise @dist.PounceError {
   if ef_con < 0 {
     raise InvalidParam("ef_con (\{ef_con}) must be >= 0")
   }
@@ -263,12 +366,16 @@ pub fn AugmentedGraph::insert_nodes(
   }
   let merged = self.store.concat(new_vecs)
   let new_n = merged.len()
-  let base_slots = checked_mul_i32(
+  let base_slots = @dist.checked_mul_i32(
     new_n,
     self.m_base,
     "insert_nodes base_edges",
   )
-  let add_slots = checked_mul_i32(new_n, self.m_add, "insert_nodes add_edges")
+  let add_slots = @dist.checked_mul_i32(
+    new_n,
+    self.m_add,
+    "insert_nodes add_edges",
+  )
   let base_edges = FixedArray::make(base_slots, -1)
   let base_deg = FixedArray::make(new_n, 0)
   let add_edges = FixedArray::make(add_slots, -1)
@@ -308,15 +415,15 @@ pub fn AugmentedGraph::insert_nodes(
 }
 
 ///|
-/// Algorithm 1: Standard Beam Search on G_0 (use_added=false) or G+ (use_added=true).
-fn AugmentedGraph::beam_search_prepared(
+/// Algorithm 1: Beam search on G_0 (`use_added=false`) or G+ (`use_added=true`).
+pub fn AugmentedGraph::beam_search_prepared(
   self : AugmentedGraph,
   query : FixedArray[Float],
   k : Int32,
   ef : Int32,
-  scratch : SearchScratch,
+  scratch : @heap.SearchScratch,
   use_added : Bool,
-) -> Array[ScoredNode] raise PounceError {
+) -> Array[@heap.ScoredNode] raise @dist.PounceError {
   let n = self.store.len()
   if n == 0 || k <= 0 {
     return []
@@ -328,53 +435,53 @@ fn AugmentedGraph::beam_search_prepared(
   }
   let eff = if ef < k { k } else { ef }
   scratch.reset()
+  let cand = scratch.cand()
+  let res = scratch.res()
   let ep = self.ep
   let ep_dist = self.store.dist_to_prepared(ep, query)
-  scratch.ndc = scratch.ndc + 1
+  scratch.add_ndc(1)
   scratch.mark_visited(ep)
-  scratch.cand.push({ id: ep, dist: ep_dist, })
-  scratch.res.push({ id: ep, dist: ep_dist, })
+  cand.push({ id: ep, dist: ep_dist, })
+  res.push({ id: ep, dist: ep_dist, })
 
-  while !scratch.cand.is_empty() {
-    let u = scratch.cand.pop()
-    if scratch.res.length() >= eff && u.dist > scratch.res.peek().dist {
+  while !cand.is_empty() {
+    let u = cand.pop()
+    if res.length() >= eff && u.dist > res.peek().dist {
       break
     }
-    // Scan base out-neighbors E(u)
     let bdeg = self.base_deg[u.id]
     let boff = u.id * self.m_base
-    for i = 0; i < bdeg; i = i + 1 {
+    for i in 0..<bdeg {
       let v = self.base_edges[boff + i]
       if !scratch.is_visited(v) {
         scratch.mark_visited(v)
         let d = self.store.dist_to_prepared(v, query)
-        scratch.ndc = scratch.ndc + 1
-        if scratch.res.length() < eff || d < scratch.res.peek().dist {
-          let node : ScoredNode = { id: v, dist: d, }
-          scratch.cand.push(node)
-          scratch.res.push(node)
-          if scratch.res.length() > eff {
-            ignore(scratch.res.pop())
+        scratch.add_ndc(1)
+        if res.length() < eff || d < res.peek().dist {
+          let node : @heap.ScoredNode = { id: v, dist: d, }
+          cand.push(node)
+          res.push(node)
+          if res.length() > eff {
+            ignore(res.pop())
           }
         }
       }
     }
-    // Scan added out-neighbors E+(u) when enabled
     if use_added && self.m_add > 0 {
       let adeg = self.add_deg[u.id]
       let aoff = u.id * self.m_add
-      for i = 0; i < adeg; i = i + 1 {
+      for i in 0..<adeg {
         let v = self.add_edges[aoff + i]
         if !scratch.is_visited(v) {
           scratch.mark_visited(v)
           let d = self.store.dist_to_prepared(v, query)
-          scratch.ndc = scratch.ndc + 1
-          if scratch.res.length() < eff || d < scratch.res.peek().dist {
-            let node : ScoredNode = { id: v, dist: d, }
-            scratch.cand.push(node)
-            scratch.res.push(node)
-            if scratch.res.length() > eff {
-              ignore(scratch.res.pop())
+          scratch.add_ndc(1)
+          if res.length() < eff || d < res.peek().dist {
+            let node : @heap.ScoredNode = { id: v, dist: d, }
+            cand.push(node)
+            res.push(node)
+            if res.length() > eff {
+              ignore(res.pop())
             }
           }
         }
@@ -382,28 +489,27 @@ fn AugmentedGraph::beam_search_prepared(
     }
   }
 
-  let sorted = scratch.res.into_sorted_asc()
+  let sorted = res.into_sorted_asc()
   let take = if k < sorted.length() { k } else { sorted.length() }
-  let out : Array[ScoredNode] = []
-  for i = 0; i < take; i = i + 1 {
+  let out : Array[@heap.ScoredNode] = Array(capacity=take)
+  for i in 0..<take {
     out.push(sorted[i])
   }
   out
 }
 
 ///|
-/// Public Beam Search entry accepting a raw query array.
 pub fn AugmentedGraph::beam_search(
   self : AugmentedGraph,
   query : Array[Float],
   k : Int32,
   ef : Int32,
-  scratch : SearchScratch,
+  scratch : @heap.SearchScratch,
   use_added~ : Bool = true,
-) -> Array[ScoredNode] raise PounceError {
+) -> Array[@heap.ScoredNode] raise @dist.PounceError {
   if self.store.len() == 0 || k <= 0 {
     return []
   }
-  let q = prepare_query(query, self.store.dim(), self.store.metric())
+  let q = @dist.prepare_query(query, self.store.dim(), self.store.metric())
   self.beam_search_prepared(q, k, ef, scratch, use_added)
 }

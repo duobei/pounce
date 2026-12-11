@@ -1,0 +1,57 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "duobei/pounce/src/heap"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn cmp_scored_asc(ScoredNode, ScoredNode) -> Int32
+
+// Errors
+
+// Types and methods
+pub struct MaxHeap {
+  // private fields
+}
+pub fn MaxHeap::clear(Self) -> Unit
+pub fn MaxHeap::into_sorted_asc(Self) -> Array[ScoredNode]
+pub fn MaxHeap::length(Self) -> Int32
+pub fn MaxHeap::new() -> Self
+pub fn MaxHeap::peek(Self) -> ScoredNode
+pub fn MaxHeap::pop(Self) -> ScoredNode
+pub fn MaxHeap::push(Self, ScoredNode) -> Unit
+pub fn MaxHeap::raw_items(Self) -> Array[ScoredNode]
+
+pub struct MinHeap {
+  // private fields
+}
+pub fn MinHeap::clear(Self) -> Unit
+pub fn MinHeap::is_empty(Self) -> Bool
+pub fn MinHeap::new() -> Self
+pub fn MinHeap::pop(Self) -> ScoredNode
+pub fn MinHeap::push(Self, ScoredNode) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScoredNode {
+  id : Int32
+  dist : Double
+}
+
+pub struct SearchScratch {
+  // private fields
+}
+pub fn SearchScratch::add_ndc(Self, Int32) -> Unit
+pub fn SearchScratch::cand(Self) -> MinHeap
+pub fn SearchScratch::capacity(Self) -> Int32
+pub fn SearchScratch::is_visited(Self, Int32) -> Bool
+pub fn SearchScratch::last_ndc(Self) -> Int32
+pub fn SearchScratch::mark_visited(Self, Int32) -> Unit
+pub fn SearchScratch::new(Int32) -> Self
+pub fn SearchScratch::res(Self) -> MaxHeap
+pub fn SearchScratch::reset(Self) -> Unit
+pub fn SearchScratch::topk(Self) -> MaxHeap
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,49 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "duobei/pounce/src/tiger"
+
+import {
+  "duobei/pounce/src/dist",
+  "duobei/pounce/src/graph",
+  "duobei/pounce/src/heap",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn augment_with_history(@graph.AugmentedGraph, @dist.VectorStore, Array[Array[Int32]], TigerConfig) -> Unit raise @dist.PounceError
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct TigerConfig {
+  ef_sim : Int32
+  batch_size : Int32
+  m_hist : Int32
+  ef_con_hist : Int32
+  top_m : Int32
+  ef_hist : Int32
+  beta : Double
+  eta : Double
+}
+pub fn TigerConfig::default() -> Self
+
+pub struct TigerIndex {
+  // private fields
+}
+pub fn TigerIndex::build(@dist.VectorStore, @dist.VectorStore, Array[Array[Int32]], Int32, Int32, Int32, TigerConfig) -> Self raise @dist.PounceError
+pub fn TigerIndex::from_bytes(Bytes) -> Self raise @dist.PounceError
+pub fn TigerIndex::graph(Self) -> @graph.AugmentedGraph
+pub fn TigerIndex::hist_count(Self) -> Int32
+pub fn TigerIndex::ingest_history(Self, @dist.VectorStore, Array[Array[Int32]]) -> Unit raise @dist.PounceError
+pub fn TigerIndex::ingest_history_auto(Self, @dist.VectorStore, Int32, threads? : Int32) -> Unit raise @dist.PounceError
+pub fn TigerIndex::insert_base(Self, @dist.VectorStore, ef_con? : Int32) -> Unit raise @dist.PounceError
+pub fn TigerIndex::load(String) -> Self raise @dist.PounceError
+pub fn TigerIndex::new_scratches(Self) -> (@heap.SearchScratch, @heap.SearchScratch)
+pub fn TigerIndex::next_batch_id(Self) -> Int32
+pub fn TigerIndex::save(Self, String) -> Unit raise @dist.PounceError
+pub fn TigerIndex::search(Self, Array[Float], Int32, Int32, @heap.SearchScratch, @heap.SearchScratch) -> Array[@heap.ScoredNode] raise @dist.PounceError
+pub fn TigerIndex::to_bytes(Self) -> Bytes raise @dist.PounceError
+
+// Type aliases
+
+// Traits

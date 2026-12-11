@@ -1,5 +1,0 @@
-import {
-  "duobei/pounce",
-}
-
-pkgtype(kind: "executable")

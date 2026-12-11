@@ -1,7 +1,6 @@
 ///|
-/// Errors raised on invalid inputs or mismatched index/query parameters.
 #derive(Eq, Debug)
-pub suberror PounceError {
+pub(all) suberror PounceError {
   InvalidDimension(String)
   InvalidLength(String)
   MetricMismatch(String)
@@ -29,21 +28,56 @@ pub impl Show for PounceError with fn output(self, logger) {
 }
 
 ///|
-/// Distance metric supported by Pounce vector stores.
-/// Note: `L2Sq` and `Cosine` satisfy metric-space intuition for HNSW diversity pruning;
-/// `Dot` (negative inner product) is supported but non-metric.
+/// `L2Sq` avoids sqrt while preserving ordering; `Cosine` normalizes on ingest so queries reduce to `1 - dot`.
 #derive(Eq, Debug)
 pub(all) enum Metric {
-  /// Squared Euclidean distance (order-equivalent to L2, avoids sqrt).
   L2Sq
-  /// Negative inner product (-dot(a, b)), smaller means more similar.
   Dot
-  /// Cosine distance (1 - dot(a, b) after L2 normalization at ingest/query).
   Cosine
 }
 
 ///|
-/// Flat contiguous Float32 vector store for cache-friendly ANNS traversal.
+pub fn metric_to_tag(metric : Metric) -> Int32 {
+  match metric {
+    L2Sq => 0
+    Dot => 1
+    Cosine => 2
+  }
+}
+
+///|
+pub fn tag_to_metric(tag : Int32) -> Metric raise PounceError {
+  match tag {
+    0 => L2Sq
+    1 => Dot
+    2 => Cosine
+    _ => raise InvalidFormat("unknown metric tag \{tag}")
+  }
+}
+
+///|
+pub fn is_finite_double(v : Double) -> Bool {
+  v == v && v - v == 0.0
+}
+
+///|
+pub fn checked_mul_i32(
+  a : Int32,
+  b : Int32,
+  label : String,
+) -> Int32 raise PounceError {
+  if a < 0 || b < 0 {
+    raise InvalidFormat("\{label}: negative dimension (\{a}, \{b})")
+  }
+  let prod = a.to_int64() * b.to_int64()
+  if prod > 0x7FFFFFFFL {
+    raise InvalidFormat("\{label}: size overflow (\{a} * \{b})")
+  }
+  prod.to_int()
+}
+
+///|
+/// Flat row-major Float32 buffer for cache-friendly SIMD traversal without per-vector heap headers.
 pub struct VectorStore {
   priv n : Int32
   priv dim : Int32
@@ -52,32 +86,25 @@ pub struct VectorStore {
 }
 
 ///|
-fn is_finite_double(v : Double) -> Bool {
-  v == v && v - v == 0.0
-}
-
-///|
-/// Normalize a float vector in-place to unit L2 norm (leaves zero vector unchanged).
-fn normalize_slice_inplace(
+pub fn normalize_slice_inplace(
   buf : FixedArray[Float],
   offset : Int32,
   dim : Int32,
 ) -> Unit {
   let mut norm_sq : Double = 0.0
-  for i = 0; i < dim; i = i + 1 {
+  for i in 0..<dim {
     let v = buf[offset + i].to_double()
     norm_sq = norm_sq + v * v
   }
   if norm_sq > 0.0 {
     let inv = 1.0 / norm_sq.sqrt()
-    for i = 0; i < dim; i = i + 1 {
+    for i in 0..<dim {
       buf[offset + i] = Float::from_double(buf[offset + i].to_double() * inv)
     }
   }
 }
 
 ///|
-/// Validate and return a prepared copy of `query` (normalized when metric is Cosine).
 pub fn prepare_query(
   query : Array[Float],
   dim : Int32,
@@ -89,7 +116,7 @@ pub fn prepare_query(
     )
   }
   let out = FixedArray::make(dim, Float::from_double(0.0))
-  for i = 0; i < dim; i = i + 1 {
+  for i in 0..<dim {
     let v = query[i]
     if !is_finite_double(v.to_double()) {
       raise NonFiniteValue("non-finite float in query at index \{i}")
@@ -103,8 +130,6 @@ pub fn prepare_query(
 }
 
 ///|
-/// Construct a VectorStore from a flat array of `n * dim` Float32 values.
-/// For Cosine metric, every row is L2-normalized on ingest.
 pub fn VectorStore::from_flat(
   n : Int32,
   dim : Int32,
@@ -117,12 +142,12 @@ pub fn VectorStore::from_flat(
   if dim < 0 || (n > 0 && dim == 0) {
     raise InvalidDimension("invalid dim=\{dim} for n=\{n}")
   }
-  let total = n * dim
+  let total = checked_mul_i32(n, dim, "VectorStore::from_flat")
   if flat.length() != total {
     raise InvalidLength("flat length \{flat.length()} != n*dim (\{total})")
   }
   let data = FixedArray::make(total, Float::from_double(0.0))
-  for i = 0; i < total; i = i + 1 {
+  for i in 0..<total {
     let v = flat[i]
     if !is_finite_double(v.to_double()) {
       raise NonFiniteValue("non-finite float in flat store at index \{i}")
@@ -130,7 +155,7 @@ pub fn VectorStore::from_flat(
     data[i] = v
   }
   if metric == Cosine {
-    for row = 0; row < n; row = row + 1 {
+    for row in 0..<n {
       normalize_slice_inplace(data, row * dim, dim)
     }
   }
@@ -138,7 +163,6 @@ pub fn VectorStore::from_flat(
 }
 
 ///|
-/// Construct a VectorStore from row-major `Array[Array[Float]]`.
 pub fn VectorStore::from_rows(
   metric : Metric,
   rows : Array[Array[Float]],
@@ -148,9 +172,9 @@ pub fn VectorStore::from_rows(
   if n > 0 && dim == 0 {
     raise InvalidDimension("rows must have non-zero dimension")
   }
-  let total = n * dim
+  let total = checked_mul_i32(n, dim, "VectorStore::from_rows")
   let data = FixedArray::make(total, Float::from_double(0.0))
-  for r = 0; r < n; r = r + 1 {
+  for r in 0..<n {
     let row = rows[r]
     if row.length() != dim {
       raise InvalidDimension(
@@ -158,7 +182,7 @@ pub fn VectorStore::from_rows(
       )
     }
     let base = r * dim
-    for c = 0; c < dim; c = c + 1 {
+    for c in 0..<dim {
       let v = row[c]
       if !is_finite_double(v.to_double()) {
         raise NonFiniteValue("non-finite float at row \{r}, col \{c}")
@@ -168,6 +192,24 @@ pub fn VectorStore::from_rows(
     if metric == Cosine {
       normalize_slice_inplace(data, base, dim)
     }
+  }
+  { n, dim, metric, data, }
+}
+
+///|
+/// Construct from pre-validated contiguous `FixedArray[Float]` (avoids double-copy in deserializers).
+pub fn VectorStore::from_validated_fixed(
+  n : Int32,
+  dim : Int32,
+  metric : Metric,
+  data : FixedArray[Float],
+) -> VectorStore raise PounceError {
+  if n < 0 || dim < 0 || (n > 0 && dim == 0) {
+    raise InvalidDimension("invalid store shape: n=\{n}, dim=\{dim}")
+  }
+  let total = checked_mul_i32(n, dim, "VectorStore::from_validated_fixed")
+  if data.length() != total {
+    raise InvalidLength("data length \{data.length()} != n*dim (\{total})")
   }
   { n, dim, metric, data, }
 }
@@ -188,8 +230,12 @@ pub fn VectorStore::metric(self : VectorStore) -> Metric {
 }
 
 ///|
-/// Compute distance between stored vector `id` and a prepared query buffer.
-fn VectorStore::dist_to_prepared(
+pub fn VectorStore::raw_data(self : VectorStore) -> FixedArray[Float] {
+  self.data
+}
+
+///|
+pub fn VectorStore::dist_to_prepared(
   self : VectorStore,
   id : Int32,
   query : FixedArray[Float],
@@ -204,7 +250,6 @@ fn VectorStore::dist_to_prepared(
 }
 
 ///|
-/// Compute distance between two stored vectors `a` and `b`.
 pub fn VectorStore::dist_between(
   self : VectorStore,
   a : Int32,
@@ -217,7 +262,7 @@ pub fn VectorStore::dist_between(
 }
 
 ///|
-fn VectorStore::dist_between_unchecked(
+pub fn VectorStore::dist_between_unchecked(
   self : VectorStore,
   a : Int32,
   b : Int32,
@@ -233,7 +278,6 @@ fn VectorStore::dist_between_unchecked(
 }
 
 ///|
-/// Extract a copy of row `id` as `Array[Float]` (already normalized if Cosine).
 pub fn VectorStore::copy_row(
   self : VectorStore,
   id : Int32,
@@ -241,30 +285,29 @@ pub fn VectorStore::copy_row(
   if id < 0 || id >= self.n {
     raise InvalidId("row id \{id} out of range [0, \{self.n})")
   }
-  let out : Array[Float] = []
+  let out : Array[Float] = Array(capacity=self.dim)
   let base = id * self.dim
-  for i = 0; i < self.dim; i = i + 1 {
+  for i in 0..<self.dim {
     out.push(self.data[base + i])
   }
   out
 }
 
 ///|
-fn VectorStore::copy_row_fixed(
+pub fn VectorStore::copy_row_fixed(
   self : VectorStore,
   id : Int32,
 ) -> FixedArray[Float] {
   let out = FixedArray::make(self.dim, Float::from_double(0.0))
   let base = id * self.dim
-  for i = 0; i < self.dim; i = i + 1 {
+  for i in 0..<self.dim {
     out[i] = self.data[base + i]
   }
   out
 }
 
 ///|
-/// Concatenate two compatible `VectorStore`s into a new contiguous store.
-fn VectorStore::concat(
+pub fn VectorStore::concat(
   self : VectorStore,
   other : VectorStore,
 ) -> VectorStore raise PounceError {
@@ -303,19 +346,18 @@ fn VectorStore::concat(
 }
 
 ///|
-/// Exact brute-force top-K search for ground-truth computation and testing.
 pub fn VectorStore::exact_top_k(
   self : VectorStore,
   query : Array[Float],
   k : Int32,
-) -> Array[ScoredNode] raise PounceError {
+) -> Array[@heap.ScoredNode] raise PounceError {
   if self.n == 0 || k <= 0 {
     return []
   }
   let q = prepare_query(query, self.dim, self.metric)
   let cap = if k < self.n { k } else { self.n }
-  let heap = MaxHeap::new()
-  for id = 0; id < self.n; id = id + 1 {
+  let heap = @heap.MaxHeap::new()
+  for id in 0..<self.n {
     let dist = self.dist_to_prepared(id, q)
     if heap.length() < cap {
       heap.push({ id, dist, })
@@ -328,14 +370,13 @@ pub fn VectorStore::exact_top_k(
 }
 
 ///|
-/// Exact brute-force Top-K search for a batch of queries in `VectorStore` form.
-/// Uses multithreaded POSIX pthreads + NEON/AVX2 SIMD on native targets (`threads <= 0` auto-detects cores).
+/// Parallel exact Top-K over a query batch (`threads == 0` auto-detects cores on native).
 pub fn VectorStore::exact_top_k_batch(
   self : VectorStore,
   queries : VectorStore,
   k : Int32,
   threads~ : Int32 = 0,
-) -> Array[Array[ScoredNode]] raise PounceError {
+) -> Array[Array[@heap.ScoredNode]] raise PounceError {
   if k < 0 || threads < 0 {
     raise InvalidParam("k (\{k}) and threads (\{threads}) must be >= 0")
   }
@@ -344,7 +385,7 @@ pub fn VectorStore::exact_top_k_batch(
     return []
   }
   if self.n == 0 || k == 0 {
-    let empty : Array[Array[ScoredNode]] = Array(capacity=nq)
+    let empty : Array[Array[@heap.ScoredNode]] = Array(capacity=nq)
     for _q in 0..<nq {
       empty.push([])
     }
@@ -377,9 +418,9 @@ pub fn VectorStore::exact_top_k_batch(
   if rc != 0 {
     raise InvalidParam("exact_top_k_batch native kernel failed (rc=\{rc})")
   }
-  let results : Array[Array[ScoredNode]] = Array(capacity=nq)
+  let results : Array[Array[@heap.ScoredNode]] = Array(capacity=nq)
   for q in 0..<nq {
-    let row : Array[ScoredNode] = Array(capacity=cap)
+    let row : Array[@heap.ScoredNode] = Array(capacity=cap)
     let off = q * cap
     for j in 0..<cap {
       row.push({ id: out_ids[off + j], dist: out_dists[off + j], })

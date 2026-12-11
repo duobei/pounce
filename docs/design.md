@@ -144,43 +144,23 @@ flowchart LR
 ## 5. MoonBit 工程目录规划
 
 ```text
-tiger-mbt/
-├── moon.mod.json
-├── src/
-│   ├── dist/           # L2 / Dot / Cosine 距离（先纯 MoonBit，后接 C SIMD native-stub）
-│   ├── heap/           # 零分配定长 MinHeap / MaxHeap + TopK 追踪器
-│   ├── graph/          # VectorStore、扁平邻接表、HNSW 底层建图与 Beam Search
-│   ├── tiger/          # Algorithm 2 离线增强 + Algorithm 3 在线自适应搜索
-│   ├── bench/          # 合成 OOD 数据集生成器 + Recall@K / rderr@K / QPS / NDC 评测
-│   └── main/           # CLI 入口（建图、保存/加载二进制索引、跑 benchmark）
-└── c_stub/             # Phase 2: 30 行 NEON (Apple Silicon) / AVX2 距离内核
+pounce/
+├── moon.mod
+├── moon.pkg                 # 根包门面（duobei/pounce），通过 pub using 统一导出公开 API
+├── pounce.mbt
+├── pounce_test.mbt          # 端到端集成测试
+└── src/
+    ├── heap/                # ScoredNode、零分配 MinHeap / MaxHeap + O(1) stamp SearchScratch
+    ├── dist/                # Metric、PounceError、VectorStore + C11 SIMD/pthreads native-stub (pounce_stub.c)
+    ├── graph/               # AugmentedGraph（E + E+）、HNSW 底层建图/增量插点与 Algorithm 1 Beam Search
+    ├── tiger/               # Algorithm 2 离线/增量增强、Algorithm 3 在线自适应搜索、PNC v1/v2 持久化
+    ├── bench/               # .fvecs/.ivecs 流式读写、合成 OOD 生成器、Recall@K / rderr@K 评测
+    └── main/                # CLI 入口（基准评测与持久化往返验证）
 ```
 
 ---
 
-## 6. 分阶段实施路线
-
-### Phase 1：纯 MoonBit 可验证 MVP（预计 1–2 天）
-- [ ] 实现 `dist`、`heap`、`VectorStore` 与 `SearchScratch`（含 stamp 免清零机制）
-- [ ] 实现基础 HNSW 底层建图 $G_0$ + Algorithm 1（单测对比暴力精确搜索 Recall@10）
-- [ ] 构造**合成 OOD 基准**（例如底库从 $\mathcal{N}(0, I)$ 采样 20,000 条 128 维向量，查询加定向偏移向量模拟模态鸿沟，暴力预计算精确 `NN_k(h)`）
-- [ ] 实现 Algorithm 2（单线程分批回放 + `s = p + g` 效用淘汰）与 Algorithm 3（$G_H$ 种子初始化 + $\rho_q$ + $W$ 早停）
-- [ ] 跑通对比实验：验证在相同 `Recall@100 = 0.95` 下，TIGER 相对纯 HNSW 的 **NDC（距离计算次数）** 与 **QPS** 显著胜出
-
-### Phase 2：硬件级性能冲刺（预计 2–3 天）
-- [ ] 为 `dist` 接入 C `native-stub`（macOS Apple Silicon 用 ARM NEON `vmlaq_f32`，x86 用 AVX2 FMA）
-- [ ] 实现二进制索引持久化格式（直接 dump/mmap 扁平数组，秒级冷启动）
-- [ ] 引入真实公开数据集（如 SIFT-1M / 开源跨模态子集）做完整 Recall-QPS 曲线评测
-
-### Phase 3：工程扩展（按需）
-- [x] 通过 C `pthreads` stub 并行化批量精确近邻预计算（`exact_top_k_batch`，实测 6.8x 加速）
-- [x] 支持增量动态插入新底库向量（`insert_base`）与新历史查询批次在线增强（`ingest_history` / `ingest_history_auto`）
-- [x] `PNC` v2 持久化（保留 `next_batch_id` 与 `p`/`g` 效用状态，向下兼容 v1）
-- [ ] 探索与 `cue` 项目的可选桥接（当单库向量规模跨过 10 万+ 门槛时无缝切换）
-
----
-
-## 7. 备选路线记录：100% 纯 MoonBit 去 C 化路线（Route B）
+## 6. 备选路线记录：100% 纯 MoonBit 去 C 化路线（Route B）
 
 当前采用 **路线 A（纯 MoonBit 主体 + 轻量 C11 `pounce_stub.c`）**，通过 `moon.pkg` 的 `targets` 仅在 `native` 启用 C stub，`wasm` / `wasm-gc` / `js` 仍通过 `simd_fallback.mbt` 保持 100% 纯 MoonBit 可编译。
 

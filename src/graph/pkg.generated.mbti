@@ -1,0 +1,42 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "duobei/pounce/src/graph"
+
+import {
+  "duobei/pounce/src/dist",
+  "duobei/pounce/src/heap",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct AugmentedGraph {
+  // private fields
+}
+pub fn AugmentedGraph::add_batch_at(Self, Int32, Int32) -> Int32
+pub fn AugmentedGraph::add_deg_of(Self, Int32) -> Int32
+pub fn AugmentedGraph::add_edge_at(Self, Int32, Int32) -> Int32
+pub fn AugmentedGraph::append_added_edge(Self, Int32, Int32, Int32) -> Unit
+pub fn AugmentedGraph::base_deg_of(Self, Int32) -> Int32
+pub fn AugmentedGraph::base_edge_at(Self, Int32, Int32) -> Int32
+pub fn AugmentedGraph::beam_search(Self, Array[Float], Int32, Int32, @heap.SearchScratch, use_added? : Bool) -> Array[@heap.ScoredNode] raise @dist.PounceError
+pub fn AugmentedGraph::beam_search_prepared(Self, FixedArray[Float], Int32, Int32, @heap.SearchScratch, Bool) -> Array[@heap.ScoredNode] raise @dist.PounceError
+pub fn AugmentedGraph::build_base(@dist.VectorStore, Int32, Int32, Int32) -> Self raise @dist.PounceError
+pub fn AugmentedGraph::entry_point(Self) -> Int32
+pub fn AugmentedGraph::from_validated_parts(@dist.VectorStore, Int32, Int32, FixedArray[Int32], FixedArray[Int32], FixedArray[Int32], FixedArray[Int32], FixedArray[Int32], Int32) -> Self
+pub fn AugmentedGraph::has_added_edge(Self, Int32, Int32) -> Bool
+pub fn AugmentedGraph::has_any_edge(Self, Int32, Int32) -> Bool
+pub fn AugmentedGraph::has_base_edge(Self, Int32, Int32) -> Bool
+pub fn AugmentedGraph::insert_nodes(Self, @dist.VectorStore, Int32) -> Self raise @dist.PounceError
+pub fn AugmentedGraph::m_add(Self) -> Int32
+pub fn AugmentedGraph::m_base(Self) -> Int32
+pub fn AugmentedGraph::num_nodes(Self) -> Int32
+pub fn AugmentedGraph::replace_added_edge(Self, Int32, Int32, Int32, Int32) -> Unit
+pub fn AugmentedGraph::store(Self) -> @dist.VectorStore
+pub fn AugmentedGraph::total_added_edges(Self) -> Int32
+pub fn AugmentedGraph::total_base_edges(Self) -> Int32
+
+// Type aliases
+
+// Traits
