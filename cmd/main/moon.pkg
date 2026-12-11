@@ -1,5 +1,5 @@
-// import {
-//   "duobei/pounce" @lib,
-// }
+import {
+  "duobei/pounce",
+}
 
 pkgtype(kind: "executable")
