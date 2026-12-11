@@ -1,11 +1,102 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "duobei/pounce"
 
+import {
+  "moonbitlang/core/debug",
+}
+
 // Values
+pub fn generate_synthetic_ood(Int32, Int32, Int32, Int32, Int32, UInt64) -> (VectorStore, VectorStore, Array[Array[Float]]) raise PounceError
+
+pub fn prepare_query(Array[Float], Int32, Metric) -> FixedArray[Float] raise PounceError
+
+pub fn recall_at_k(Array[ScoredNode], Array[Int32], Int32) -> Double
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub suberror PounceError {
+  InvalidDimension(String)
+  InvalidLength(String)
+  MetricMismatch(String)
+  InvalidId(String)
+  InvalidParam(String)
+  NonFiniteValue(String)
+  ScratchTooSmall(String)
+}
+pub impl Show for PounceError
 
 // Types and methods
+pub struct AugmentedGraph {
+  // private fields
+}
+pub fn AugmentedGraph::augment_with_history(Self, VectorStore, Array[Array[Int32]], TigerConfig) -> Unit raise PounceError
+pub fn AugmentedGraph::beam_search(Self, Array[Float], Int32, Int32, SearchScratch, use_added? : Bool) -> Array[ScoredNode] raise PounceError
+pub fn AugmentedGraph::build_base(VectorStore, Int32, Int32, Int32) -> Self raise PounceError
+pub fn AugmentedGraph::entry_point(Self) -> Int32
+pub fn AugmentedGraph::num_nodes(Self) -> Int32
+pub fn AugmentedGraph::total_added_edges(Self) -> Int32
+pub fn AugmentedGraph::total_base_edges(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Metric {
+  L2Sq
+  Dot
+  Cosine
+}
+
+pub struct Rng {
+  // private fields
+}
+pub fn Rng::new(UInt64) -> Self
+pub fn Rng::next_u64(Self) -> UInt64
+pub fn Rng::next_unit_float(Self) -> Float
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScoredNode {
+  id : Int32
+  dist : Double
+}
+
+pub struct SearchScratch {
+  // private fields
+}
+pub fn SearchScratch::capacity(Self) -> Int32
+pub fn SearchScratch::last_ndc(Self) -> Int32
+pub fn SearchScratch::new(Int32) -> Self
+pub fn SearchScratch::reset(Self) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TigerConfig {
+  ef_sim : Int32
+  batch_size : Int32
+  m_hist : Int32
+  ef_con_hist : Int32
+  top_m : Int32
+  ef_hist : Int32
+  beta : Double
+  eta : Double
+}
+pub fn TigerConfig::default() -> Self
+
+pub struct TigerIndex {
+  // private fields
+}
+pub fn TigerIndex::build(VectorStore, VectorStore, Array[Array[Int32]], Int32, Int32, Int32, TigerConfig) -> Self raise PounceError
+pub fn TigerIndex::graph(Self) -> AugmentedGraph
+pub fn TigerIndex::new_scratches(Self) -> (SearchScratch, SearchScratch)
+pub fn TigerIndex::search(Self, Array[Float], Int32, Int32, SearchScratch, SearchScratch) -> Array[ScoredNode] raise PounceError
+
+pub struct VectorStore {
+  // private fields
+}
+pub fn VectorStore::copy_row(Self, Int32) -> Array[Float] raise PounceError
+pub fn VectorStore::dim(Self) -> Int32
+pub fn VectorStore::dist_between(Self, Int32, Int32) -> Double raise PounceError
+pub fn VectorStore::exact_top_k(Self, Array[Float], Int32) -> Array[ScoredNode] raise PounceError
+pub fn VectorStore::from_flat(Int32, Int32, Metric, Array[Float]) -> Self raise PounceError
+pub fn VectorStore::from_rows(Metric, Array[Array[Float]]) -> Self raise PounceError
+pub fn VectorStore::len(Self) -> Int32
+pub fn VectorStore::metric(Self) -> Metric
 
 // Type aliases
 

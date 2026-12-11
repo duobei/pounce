@@ -19,7 +19,7 @@ repository = "https://github.com/duobei/pounce"
 
 license = "Apache-2.0"
 
-keywords = ["vector-search", "anns", "ood", "hnsw", "tiger", "graph-index"]
+keywords = [ "vector-search", "anns", "ood", "hnsw", "tiger", "graph-index" ]
 
 preferred_target = "native"
 
