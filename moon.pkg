@@ -1,1 +1,11 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+}
 
+options(
+  "native-stub": [ "pounce_stub.c" ],
+  targets: {
+    "simd_native.mbt": [ "native" ],
+    "simd_fallback.mbt": [ "wasm", "wasm-gc", "js" ],
+  },
+)
