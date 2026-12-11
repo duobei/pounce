@@ -1,6 +1,12 @@
 # 虎迹 Pounce
 
-**Traversal-Informed Graph Enhancement with Query-Adaptive Search (TIGER)** for Out-of-Distribution (OOD) vector search, implemented in **MoonBit Native** with optional C11 SIMD (`NEON` / `AVX2+FMA`) and POSIX `pthreads` acceleration.
+**English** | [简体中文](README.zh-CN.md)
+
+[![CI](https://github.com/duobei/pounce/actions/workflows/ci.yml/badge.svg)](https://github.com/duobei/pounce/actions/workflows/ci.yml)
+[![mooncakes.io](https://img.shields.io/badge/mooncakes.io-duobei%2Fpounce-blue)](https://mooncakes.io/docs/duobei/pounce)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+
+**Traversal-Informed Graph Enhancement with Query-Adaptive Search (TIGER)** for Out-of-Distribution (OOD) vector search, implemented in **MoonBit Native** with optional C11 SIMD (`NEON` / `AVX2+FMA`), software prefetching, and POSIX `pthreads` acceleration.
 
 Based on *TIGER: Traversal-Informed Graph Enhancement with Query-Adaptive Search for OOD Vector Queries* (PVLDB 2027 / [`arXiv:2612.08964`](https://arxiv.org/abs/2612.08964)).
 
@@ -42,14 +48,19 @@ pounce/
 # Run all unit & integration tests (native backend)
 moon test --target native
 
-# Run the 128-dim OOD benchmark (release build with NEON / AVX2)
+# Run the 12K x 128d OOD stress benchmark (release build with NEON / AVX2)
 moon run src/main --target native --release
+
+# Or evaluate on your own .fvecs / .ivecs dataset
+moon run src/main --target native --release -- \
+  --base base.fvecs --hist hist.fvecs --query query.fvecs --metric l2 --k 10
 ```
 
 ### Minimal Usage
 
 ```mbt nocheck
 // Build, persist, incrementally update, and query (all fallible APIs raise `PounceError`)
+
 ///|
 fn demo(
   base_store : @pounce.VectorStore,
@@ -59,9 +70,13 @@ fn demo(
   new_hist_vecs : @pounce.VectorStore,
   query : Array[Float],
 ) -> Array[@pounce.ScoredNode] raise @pounce.PounceError {
-  let cfg = @pounce.TigerConfig::default()
   let idx = @pounce.TigerIndex::build(
-    base_store, hist_store, hist_gt, 12, 24, 64, cfg,
+    base_store,
+    hist_store,
+    hist_gt,
+    m_base=16,
+    m_add=48,
+    ef_con=200,
   )
 
   idx.save("/tmp/index.pnc2")
@@ -81,18 +96,18 @@ fn demo(
 
 Scale: `N_base = 10,000 + 2,000 (incremental)`, `N_hist = 2,000 + 500 (incremental)`, `N_test = 200`, `dim = 128`, `32 clusters` + cross-modal shift (`m_base = 12`, `m_add = 24`, **5,000 sustained queries per `ef`**).
 
-- **Exact GT (`2,000 × 10,000 × 128d`)**: `230.8 ms` (1T) → **`35.1 ms` (multi-thread, 6.58x)**
-- **Initial build (`10k base + 2k hist`)**: **`727.4 ms`** (`120,000` base edges, `2,351` TIGER edges)
-- **Persistence (`PNC2`, `6.95 MB`)**: save `31.4 ms`, disk cold-load **`18.9 ms`** (~368 MB/s)
-- **Online Incremental Update**: `insert_base(+2,000)` = `158.4 ms`, `ingest_history_auto(+500)` = `57.3 ms`
-- **Peak Memory Footprint (RSS)**: **`41.3 MB`** (entire run: **5.05 s**)
+- **Exact GT (`2,000 × 10,000 × 128d`)**: `231.9 ms` (1T) → **`31.2 ms` (multi-thread, 7.42x)**
+- **Initial build (`10k base + 2k hist`)**: **`677.4 ms`** (`120,000` base edges, `2,351` TIGER edges)
+- **Persistence (`PNC2`, `6.95 MB`)**: save `31.4 ms`, disk cold-load **`19.3 ms`** (~360 MB/s)
+- **Online Incremental Update**: `insert_base(+2,000)` = `140.4 ms`, `ingest_history_auto(+500)` = `52.1 ms`
+- **Peak Memory Footprint (RSS)**: **`41.3 MB`** (entire run: **4.88 s**)
 
 | `ef` | Base `R@10` | Base `NDC` | Base `QPS` (`us/q`) | TIGER `R@10` | TIGER `NDC` | TIGER `QPS` (`us/q`) | Speedup |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 32 | 0.166 | 298.3 | 44.6k (22.4) | **0.414** | 308.9 | **49.1k (20.4)** | **1.10x** (+2.5x recall) |
-| 64 | 0.368 | 491.5 | 19.2k (52.2) | **0.476** | **378.0** | **33.8k (29.6)** | **1.76x** (+29% recall) |
-| 128 | 0.535 | 670.0 | 10.9k (92.0) | 0.524 | **469.9** | **23.6k (42.3)** | **2.17x** |
-| 256 | 0.628 | 781.5 | 7.3k (136.2) | **0.635** | **597.3** | **14.0k (71.6)** | **1.90x** (-23.6% NDC) |
+| 32 | 0.166 | 298.3 | 48.5k (20.6) | **0.414** | 308.9 | **54.5k (18.3)** | **1.12x** (+2.5x recall) |
+| 64 | 0.368 | 491.5 | 22.1k (45.2) | **0.476** | **378.0** | **39.5k (25.3)** | **1.78x** (+29% recall) |
+| 128 | 0.535 | 670.0 | 11.9k (84.2) | 0.524 | **469.9** | **25.5k (39.2)** | **2.15x** |
+| 256 | 0.628 | 781.5 | 7.3k (137.1) | **0.635** | **597.3** | **14.3k (70.0)** | **1.96x** (-23.6% NDC) |
 
 ---
 

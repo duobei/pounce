@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check-and-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Strict C11 stub compile check
+        run: |
+          cc -Wall -Wextra -Werror -std=c11 -O2 -I"$HOME/.moon/include" -c src/dist/pounce_stub.c -o /tmp/pounce_stub.o
+          rm -f /tmp/pounce_stub.o
+
+      - name: Format, check all targets, and run native tests
+        run: |
+          moon fmt --check
+          moon check --target all --warn-list +73
+          moon test --target native -v
+
+      - name: Build release benchmark binary
+        run: moon build src/main --target native --release

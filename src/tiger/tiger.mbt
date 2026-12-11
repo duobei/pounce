@@ -214,6 +214,8 @@ fn augment_with_clean_history(
     num_hist
   }
   let scratch = @heap.SearchScratch::new(store.len())
+  let q_h = FixedArray::make(hist_store.dim(), Float::from_double(0.0))
+  let (nb_ids, nb_dists) = scratch.ensure_batch_cap(g.m_base() + g.m_add())
 
   let mut batch_num = start_batch
   let mut start = 0
@@ -234,7 +236,7 @@ fn augment_with_clean_history(
       for vid in gt {
         gt_set[vid] = true
       }
-      let q_h = hist_store.copy_row_fixed(h)
+      hist_store.copy_row_into(h, q_h)
       let eff = if config.ef_sim > 0 { config.ef_sim } else { 1 }
       scratch.reset()
       let cand = scratch.cand()
@@ -250,20 +252,14 @@ fn augment_with_clean_history(
         if res.length() >= eff && u.dist > res.peek().dist {
           break
         }
+        let mut cnt = 0
         let bdeg = g.base_deg_of(u.id)
         for i in 0..<bdeg {
           let v = g.base_edge_at(u.id, i)
           if !scratch.is_visited(v) {
             scratch.mark_visited(v)
-            let d = store.dist_to_prepared(v, q_h)
-            if res.length() < eff || d < res.peek().dist {
-              let node : @heap.ScoredNode = { id: v, dist: d, }
-              cand.push(node)
-              res.push(node)
-              if res.length() > eff {
-                ignore(res.pop())
-              }
-            }
+            nb_ids[cnt] = v
+            cnt = cnt + 1
           }
         }
         let adeg = g.add_deg_of(u.id)
@@ -274,9 +270,16 @@ fn augment_with_clean_history(
             if gt_set.contains(v) {
               inc_g(stats, pack_edge(u.id, v))
             }
-            let d = store.dist_to_prepared(v, q_h)
+            nb_ids[cnt] = v
+            cnt = cnt + 1
+          }
+        }
+        if cnt > 0 {
+          store.dist_batch_to_prepared(nb_ids, cnt, q_h, nb_dists)
+          for i in 0..<cnt {
+            let d = nb_dists[i]
             if res.length() < eff || d < res.peek().dist {
-              let node : @heap.ScoredNode = { id: v, dist: d, }
+              let node : @heap.ScoredNode = { id: nb_ids[i], dist: d, }
               cand.push(node)
               res.push(node)
               if res.length() > eff {
@@ -352,10 +355,10 @@ pub fn TigerIndex::build(
   base_store : @dist.VectorStore,
   hist_store : @dist.VectorStore,
   hist_gt : Array[Array[Int32]],
-  m_base : Int32,
-  m_add : Int32,
-  ef_con : Int32,
-  config : TigerConfig,
+  m_base~ : Int32 = 16,
+  m_add~ : Int32 = 48,
+  ef_con~ : Int32 = 500,
+  config~ : TigerConfig = TigerConfig::default(),
 ) -> TigerIndex raise @dist.PounceError {
   let clean_gt = validate_and_dedup_history(base_store, hist_store, hist_gt)
   let graph = @graph.AugmentedGraph::build_base(
@@ -600,32 +603,25 @@ pub fn TigerIndex::search(
   let window = if w_raw > 1 { w_raw } else { 1 }
   let mut stagnant = 0
 
+  let (nb_ids, nb_dists) = base_scratch.ensure_batch_cap(
+    self.graph.m_base() + self.graph.m_add(),
+  )
+
   while !cand.is_empty() {
     let u = cand.pop()
     if res.length() >= eff && u.dist > res.peek().dist {
       break
     }
     let mut progress = false
+    let mut cnt = 0
 
     let bdeg = self.graph.base_deg_of(u.id)
     for i in 0..<bdeg {
       let v = self.graph.base_edge_at(u.id, i)
       if !base_scratch.is_visited(v) {
         base_scratch.mark_visited(v)
-        let d = store.dist_to_prepared(v, q)
-        base_scratch.add_ndc(1)
-        let pass_cutoff = !use_cutoff || d < rho_q
-        if pass_cutoff && (res.length() < eff || d < res.peek().dist) {
-          let node : @heap.ScoredNode = { id: v, dist: d, }
-          cand.push(node)
-          res.push(node)
-          if res.length() > eff {
-            ignore(res.pop())
-          }
-          if try_improve_topk(topk, node, k) || d < u.dist {
-            progress = true
-          }
-        }
+        nb_ids[cnt] = v
+        cnt = cnt + 1
       }
     }
 
@@ -635,19 +631,27 @@ pub fn TigerIndex::search(
         let v = self.graph.add_edge_at(u.id, i)
         if !base_scratch.is_visited(v) {
           base_scratch.mark_visited(v)
-          let d = store.dist_to_prepared(v, q)
-          base_scratch.add_ndc(1)
-          let pass_cutoff = !use_cutoff || d < rho_q
-          if pass_cutoff && (res.length() < eff || d < res.peek().dist) {
-            let node : @heap.ScoredNode = { id: v, dist: d, }
-            cand.push(node)
-            res.push(node)
-            if res.length() > eff {
-              ignore(res.pop())
-            }
-            if try_improve_topk(topk, node, k) || d < u.dist {
-              progress = true
-            }
+          nb_ids[cnt] = v
+          cnt = cnt + 1
+        }
+      }
+    }
+
+    if cnt > 0 {
+      store.dist_batch_to_prepared(nb_ids, cnt, q, nb_dists)
+      base_scratch.add_ndc(cnt)
+      for i in 0..<cnt {
+        let d = nb_dists[i]
+        let pass_cutoff = !use_cutoff || d < rho_q
+        if pass_cutoff && (res.length() < eff || d < res.peek().dist) {
+          let node : @heap.ScoredNode = { id: nb_ids[i], dist: d, }
+          cand.push(node)
+          res.push(node)
+          if res.length() > eff {
+            ignore(res.pop())
+          }
+          if try_improve_topk(topk, node, k) || d < u.dist {
+            progress = true
           }
         }
       }

@@ -62,7 +62,9 @@ pub struct VectorStore {
 pub fn VectorStore::concat(Self, Self) -> Self raise PounceError
 pub fn VectorStore::copy_row(Self, Int32) -> Array[Float] raise PounceError
 pub fn VectorStore::copy_row_fixed(Self, Int32) -> FixedArray[Float]
+pub fn VectorStore::copy_row_into(Self, Int32, FixedArray[Float]) -> Unit
 pub fn VectorStore::dim(Self) -> Int32
+pub fn VectorStore::dist_batch_to_prepared(Self, FixedArray[Int32], Int32, FixedArray[Float], FixedArray[Double]) -> Unit
 pub fn VectorStore::dist_between(Self, Int32, Int32) -> Double raise PounceError
 pub fn VectorStore::dist_between_unchecked(Self, Int32, Int32) -> Double
 pub fn VectorStore::dist_to_prepared(Self, Int32, FixedArray[Float]) -> Double

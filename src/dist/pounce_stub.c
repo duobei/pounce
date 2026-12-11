@@ -680,3 +680,55 @@ int32_t pounce_exact_top_k_batch_f32(
   return status;
 #endif
 }
+
+#if defined(__GNUC__) || defined(__clang__)
+#define POUNCE_PREFETCH(addr) __builtin_prefetch((addr), 0, 1)
+#else
+#define POUNCE_PREFETCH(addr) ((void)0)
+#endif
+
+MOONBIT_FFI_EXPORT
+int32_t pounce_dist_batch_ids_f32(
+    const float *base,
+    int32_t n_base,
+    const float *query,
+    int32_t dim,
+    int32_t metric_tag,
+    const int32_t *ids,
+    int32_t count,
+    double *out_dists) {
+  if (count <= 0) {
+    return 0;
+  }
+  if (n_base <= 0 || dim <= 0 || metric_tag < 0 || metric_tag > 2) {
+    return -1;
+  }
+  int64_t dim64 = (int64_t)dim;
+  if ((int64_t)n_base * dim64 > (int64_t)Moonbit_array_length(base) ||
+      dim64 > (int64_t)Moonbit_array_length(query) ||
+      (int64_t)count > (int64_t)Moonbit_array_length(ids) ||
+      (int64_t)count > (int64_t)Moonbit_array_length(out_dists)) {
+    return -1;
+  }
+  for (int32_t i = 0; i < count; ++i) {
+    int32_t id = ids[i];
+    if (id < 0 || id >= n_base) {
+      return -1;
+    }
+    if (i + 2 < count) {
+      int32_t next_id = ids[i + 2];
+      if (next_id >= 0 && next_id < n_base) {
+        POUNCE_PREFETCH(base + (int64_t)next_id * dim64);
+      }
+    }
+    const float *pb = base + (int64_t)id * dim64;
+    if (metric_tag == 0) {
+      out_dists[i] = pounce_l2_sq_raw(pb, query, dim);
+    } else if (metric_tag == 1) {
+      out_dists[i] = -pounce_dot_raw(pb, query, dim);
+    } else {
+      out_dists[i] = 1.0 - pounce_dot_raw(pb, query, dim);
+    }
+  }
+  return 0;
+}

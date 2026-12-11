@@ -193,6 +193,8 @@ pub struct SearchScratch {
   priv cand : MinHeap
   priv res : MaxHeap
   priv topk : MaxHeap
+  priv mut nb_ids : FixedArray[Int32]
+  priv mut nb_dists : FixedArray[Double]
   priv mut ndc : Int32
 }
 
@@ -205,6 +207,8 @@ pub fn SearchScratch::new(num_nodes : Int32) -> SearchScratch {
     cand: MinHeap::new(),
     res: MaxHeap::new(),
     topk: MaxHeap::new(),
+    nb_ids: FixedArray::make(64, 0),
+    nb_dists: FixedArray::make(64, 0.0),
     ndc: 0,
   }
 }
@@ -259,6 +263,29 @@ pub fn SearchScratch::topk(self : SearchScratch) -> MaxHeap {
 ///|
 pub fn SearchScratch::add_ndc(self : SearchScratch, delta : Int32) -> Unit {
   self.ndc = self.ndc + delta
+}
+
+///|
+pub fn SearchScratch::ensure_batch_cap(
+  self : SearchScratch,
+  need : Int32,
+) -> (FixedArray[Int32], FixedArray[Double]) {
+  if need > self.nb_ids.length() {
+    let mut cap = self.nb_ids.length()
+    if cap < 64 {
+      cap = 64
+    }
+    while cap < need {
+      if cap > 1073741823 {
+        cap = need
+      } else {
+        cap = cap * 2
+      }
+    }
+    self.nb_ids = FixedArray::make(cap, 0)
+    self.nb_dists = FixedArray::make(cap, 0.0)
+  }
+  (self.nb_ids, self.nb_dists)
 }
 
 ///|

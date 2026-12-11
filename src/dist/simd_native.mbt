@@ -60,6 +60,19 @@ extern "c" fn pounce_exact_top_k_batch_f32(
 ) -> Int32 = "pounce_exact_top_k_batch_f32"
 
 ///|
+#borrow(base, query, ids, out_dists)
+extern "c" fn pounce_dist_batch_ids_f32(
+  base : FixedArray[Float],
+  n_base : Int32,
+  query : FixedArray[Float],
+  dim : Int32,
+  metric_tag : Int32,
+  ids : FixedArray[Int32],
+  count : Int32,
+  out_dists : FixedArray[Double],
+) -> Int32 = "pounce_dist_batch_ids_f32"
+
+///|
 pub fn simd_backend_name() -> String {
   match pounce_simd_backend_id() {
     1 => "neon"
@@ -155,6 +168,29 @@ fn simd_exact_top_k_batch(
     k,
     num_threads,
     out_ids,
+    out_dists,
+  )
+}
+
+///|
+fn simd_dist_batch_ids(
+  base : FixedArray[Float],
+  n_base : Int32,
+  query : FixedArray[Float],
+  dim : Int32,
+  metric : Metric,
+  ids : FixedArray[Int32],
+  count : Int32,
+  out_dists : FixedArray[Double],
+) -> Int32 {
+  pounce_dist_batch_ids_f32(
+    base,
+    n_base,
+    query,
+    dim,
+    metric_to_tag(metric),
+    ids,
+    count,
     out_dists,
   )
 }

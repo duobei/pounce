@@ -311,10 +311,13 @@ fn AugmentedGraph::link_node_range(
     return
   }
   let scratch = @heap.SearchScratch::new(n)
+  let q_buf = FixedArray::make(self.store.dim(), Float::from_double(0.0))
   let m_base = self.m_base
   for u in start_id..<end_id {
-    let q_u = self.store.copy_row_fixed(u)
-    let cands = self.beam_search_prepared(q_u, eff_con, eff_con, scratch, false)
+    self.store.copy_row_into(u, q_buf)
+    let cands = self.beam_search_prepared(
+      q_buf, eff_con, eff_con, scratch, false,
+    )
     let chosen = select_neighbors_heuristic(self.store, u, cands, m_base)
     self.set_base_neighbors(u, chosen)
     for v in chosen {
@@ -444,27 +447,23 @@ pub fn AugmentedGraph::beam_search_prepared(
   cand.push({ id: ep, dist: ep_dist, })
   res.push({ id: ep, dist: ep_dist, })
 
+  let max_nb = self.m_base + (if use_added { self.m_add } else { 0 })
+  let (nb_ids, nb_dists) = scratch.ensure_batch_cap(max_nb)
+
   while !cand.is_empty() {
     let u = cand.pop()
     if res.length() >= eff && u.dist > res.peek().dist {
       break
     }
+    let mut cnt = 0
     let bdeg = self.base_deg[u.id]
     let boff = u.id * self.m_base
     for i in 0..<bdeg {
       let v = self.base_edges[boff + i]
       if !scratch.is_visited(v) {
         scratch.mark_visited(v)
-        let d = self.store.dist_to_prepared(v, query)
-        scratch.add_ndc(1)
-        if res.length() < eff || d < res.peek().dist {
-          let node : @heap.ScoredNode = { id: v, dist: d, }
-          cand.push(node)
-          res.push(node)
-          if res.length() > eff {
-            ignore(res.pop())
-          }
-        }
+        nb_ids[cnt] = v
+        cnt = cnt + 1
       }
     }
     if use_added && self.m_add > 0 {
@@ -474,15 +473,22 @@ pub fn AugmentedGraph::beam_search_prepared(
         let v = self.add_edges[aoff + i]
         if !scratch.is_visited(v) {
           scratch.mark_visited(v)
-          let d = self.store.dist_to_prepared(v, query)
-          scratch.add_ndc(1)
-          if res.length() < eff || d < res.peek().dist {
-            let node : @heap.ScoredNode = { id: v, dist: d, }
-            cand.push(node)
-            res.push(node)
-            if res.length() > eff {
-              ignore(res.pop())
-            }
+          nb_ids[cnt] = v
+          cnt = cnt + 1
+        }
+      }
+    }
+    if cnt > 0 {
+      self.store.dist_batch_to_prepared(nb_ids, cnt, query, nb_dists)
+      scratch.add_ndc(cnt)
+      for i in 0..<cnt {
+        let d = nb_dists[i]
+        if res.length() < eff || d < res.peek().dist {
+          let node : @heap.ScoredNode = { id: nb_ids[i], dist: d, }
+          cand.push(node)
+          res.push(node)
+          if res.length() > eff {
+            ignore(res.pop())
           }
         }
       }

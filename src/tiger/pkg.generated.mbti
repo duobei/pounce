@@ -30,7 +30,7 @@ pub fn TigerConfig::default() -> Self
 pub struct TigerIndex {
   // private fields
 }
-pub fn TigerIndex::build(@dist.VectorStore, @dist.VectorStore, Array[Array[Int32]], Int32, Int32, Int32, TigerConfig) -> Self raise @dist.PounceError
+pub fn TigerIndex::build(@dist.VectorStore, @dist.VectorStore, Array[Array[Int32]], m_base? : Int32, m_add? : Int32, ef_con? : Int32, config? : TigerConfig) -> Self raise @dist.PounceError
 pub fn TigerIndex::from_bytes(Bytes) -> Self raise @dist.PounceError
 pub fn TigerIndex::graph(Self) -> @graph.AugmentedGraph
 pub fn TigerIndex::hist_count(Self) -> Int32

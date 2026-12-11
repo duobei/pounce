@@ -250,6 +250,32 @@ pub fn VectorStore::dist_to_prepared(
 }
 
 ///|
+/// Score `count` stored vector IDs against `query` in one FFI call with software prefetching.
+pub fn VectorStore::dist_batch_to_prepared(
+  self : VectorStore,
+  ids : FixedArray[Int32],
+  count : Int32,
+  query : FixedArray[Float],
+  out_dists : FixedArray[Double],
+) -> Unit {
+  if count <= 0 {
+    return
+  }
+  ignore(
+    simd_dist_batch_ids(
+      self.data,
+      self.n,
+      query,
+      self.dim,
+      self.metric,
+      ids,
+      count,
+      out_dists,
+    ),
+  )
+}
+
+///|
 pub fn VectorStore::dist_between(
   self : VectorStore,
   a : Int32,
@@ -294,15 +320,24 @@ pub fn VectorStore::copy_row(
 }
 
 ///|
+pub fn VectorStore::copy_row_into(
+  self : VectorStore,
+  id : Int32,
+  dst : FixedArray[Float],
+) -> Unit {
+  let base = id * self.dim
+  for i in 0..<self.dim {
+    dst[i] = self.data[base + i]
+  }
+}
+
+///|
 pub fn VectorStore::copy_row_fixed(
   self : VectorStore,
   id : Int32,
 ) -> FixedArray[Float] {
   let out = FixedArray::make(self.dim, Float::from_double(0.0))
-  let base = id * self.dim
-  for i in 0..<self.dim {
-    out[i] = self.data[base + i]
-  }
+  self.copy_row_into(id, out)
   out
 }
 
